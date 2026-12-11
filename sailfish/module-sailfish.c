@@ -89,6 +89,8 @@ static const gchar *const unplugged[] = {
 };
 /* The wired jack: bit 0 headphones (no mic), bit 1 a headset. */
 static const gchar *const jack_types[] = { "headphone", "headset" };
+/* A USB sound card is ALSA's (the HAL has the built-in card): ohmd's usbdevice, or usbheadset with a mic. */
+static const gchar *const usb_types[] = { "usbdevice", "usbheadset" };
 
 static const gchar mv_xml[] =
   "<node><interface name='" MV_IFACE "'>"
@@ -171,6 +173,7 @@ struct _WpSailfishPlugin
   gboolean emergency;       /* ohmd: an emergency call, always at full volume */
   gboolean playing;         /* a playback stream runs */
   gboolean bt;              /* a Bluetooth sink is there */
+  gint usb;                 /* a USB sound card: 0 none, 1 playback only, 2 with a microphone */
   gint jack_fd;             /* the headset jack's input device, -1: none */
   guint jack_watch;
   guint jacks;              /* bits of jack_types: what is plugged in */
@@ -1717,6 +1720,8 @@ send_full_state (WpSailfishPlugin *self)
   }
   send_ports (self, unplugged, 0);
   send_jacks (self, self->jacks);
+  if (self->usb)
+    send_ports (self, (const gchar *const[]) { usb_types[self->usb - 1], NULL }, 1);
   send_ports (self, (const gchar *const[]) { "voicecall", NULL }, 1);
   wp_info_object (self, "device states sent to ohmd%s", self->bt ? " (Bluetooth on)" : "");
 }
@@ -1735,6 +1740,24 @@ update_bt (WpSailfishPlugin *self)
     send_states (self, sco_types, bt);
     wp_info_object (self, "Bluetooth %s, told ohmd", bt ? "on" : "off");
   }
+}
+
+static void
+update_usb (WpSailfishPlugin *self)
+{
+  gint usb = any_node (self, "Audio/Sink", "alsa", FALSE) ?
+      1 + any_node (self, "Audio/Source", "alsa", FALSE) : 0;
+
+  if (usb == self->usb)
+    return;
+  if (self->registered) {
+    if (self->usb)
+      send_ports (self, (const gchar *const[]) { usb_types[self->usb - 1], NULL }, 0);
+    if (usb)
+      send_ports (self, (const gchar *const[]) { usb_types[usb - 1], NULL }, 1);
+    wp_info_object (self, "USB audio %s, told ohmd", usb ? usb_types[usb - 1] : "off");
+  }
+  self->usb = usb;
 }
 
 /* The volume bar shows the call's steps for the length of a call. */
@@ -2245,6 +2268,7 @@ on_nodes_installed (WpObjectManager *om, WpSailfishPlugin *self)
   update_sink (self);
   update_media (self);
   update_bt (self);
+  update_usb (self);
 }
 
 /* --- the wired jack --- */

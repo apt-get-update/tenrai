@@ -3,6 +3,9 @@
 cd "$HOME/tenrai-dl"
 MODE=$1
 [ "$MODE" = bt ] && { WP_PROFILE=tenrai-bt; WATCHDOG=${WATCHDOG:-120}; }
+[ "$MODE" = unplug ] && { WP_PROFILE=tenrai-usb; WATCHDOG=${WATCHDOG:-60}; }
+[ "$MODE" = usbkeys ] && { WP_PROFILE=tenrai-usb; WATCHDOG=${WATCHDOG:-45}; }
+[ "$MODE" = usb ] && { WP_PROFILE=tenrai-usb; WATCHDOG=${WATCHDOG:-30}; }
 [ "$MODE" = keys ] && WATCHDOG=${WATCHDOG:-60}
 [ "$MODE" = pause ] && WATCHDOG=${WATCHDOG:-90}
 [ "$MODE" = route ] && WATCHDOG=${WATCHDOG:-100}
@@ -178,6 +181,31 @@ PY
 	sleep 1
 	grep -E "m-sailfish.*(stream [0-9]+|limit cstone)" wp.log | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -20
 	grep -i -E "error|warn" pp.log | tail -5
+elif [ "$1" = usb ]; then
+	# Silent: which cards and sinks exist with the USB headset plugged in.
+	wpctl status | sed -n '/Devices:/,/Streams:/p'; pw-dump | grep -o '"device.name": "[^"]*"' | sort -u
+	[ "$2" = play ] && { pw-cat -p --volume 0.3 /usr/share/sounds/jolla-ringtones/stereo/jolla-messagetone.ogg & CAT=$!; sleep 1.5; pw-link -l | grep -v -i midi; wait $CAT; echo "pw-cat exit $?"; }
+elif [ "$1" = unplug ]; then
+	# Silent (zeros): pull the USB cable in the next 40 s; ohmd must go back to ihf.
+	head -c 7680000 /dev/zero | pw-cat -p --raw --format s16 --rate 48000 --channels 2 - & CAT=$!
+	sleep 2; echo "stream on: $(pw-link -l | grep -c alsa_output) links"; echo "READY: unplug now"
+	for i in $(seq 40); do pw-link -l | grep -q alsa_output || break; sleep 1; done
+	sleep 3; echo "after unplug:"; wpctl status | sed -n '/Sinks:/,/Sources:/p'; pw-link -l | grep -E "pw-cat|droid" | head
+	grep -E "USB audio|route sink|route (ihf|usb)" wp.log | tail -6; kill $CAT 2>/dev/null
+elif [ "$1" = usbkeys ]; then
+	# Silent (zeros): the volume steps and the microphone of the USB headset. Speak from the "SPEAK" line for 5 s.
+	A=unix:path=$T/pulse/dbus-socket
+	P="/com/meego/mainvolume2 org.freedesktop.DBus.Properties"
+	getp() { dbus-send --peer=$A --print-reply $P.Get string:com.Meego.MainVolume2 string:$1 | sed -n 's/.*uint32 //p'; }
+	head -c 7680000 /dev/zero | pw-cat -p --raw --format s16 --rate 48000 --channels 2 - & CAT=$!
+	sleep 3; echo "steps: $(getp StepCount)"
+	for n in 4 8 12; do
+		dbus-send --peer=$A --print-reply $P.Set string:com.Meego.MainVolume2 string:CurrentStep variant:uint32:$n >/dev/null
+		sleep 1; echo "set step $n -> step $(getp CurrentStep) | $(wpctl get-volume @DEFAULT_AUDIO_SINK@)"
+	done
+	echo "source: $(wpctl inspect @DEFAULT_AUDIO_SOURCE@ | grep -m1 node.name) $(wpctl get-volume @DEFAULT_AUDIO_SOURCE@)"; echo "SPEAK"; pw-record --raw --format s16 --rate 48000 --channels 1 mic.raw & REC=$!
+	sleep 8; kill -INT $REC; wait $REC 2>/dev/null; kill $CAT
+	echo "mic peak: $(od -An -v -t d2 -w2 mic.raw | awk '{v=$1<0?-$1:$1; if(v>m)m=v} END{print m+0}') of 32767"
 elif [ "$1" = mic ]; then
 	# Speak after the beep: 4 s from the microphone, then played back.
 	pw-cat -p --volume 0.5 /usr/share/sounds/jolla-ambient/stereo/general_warning.wav 2>/dev/null
