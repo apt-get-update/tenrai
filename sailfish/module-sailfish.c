@@ -25,6 +25,7 @@
  */
 
 #include <wp/wp.h>
+#include <signal.h>
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
@@ -78,6 +79,10 @@ static const gchar *const bt_types[] = {
   "bthspforalien", "bthfp", "bthfpforcall", "bthfpforalien", NULL
 };
 static const gchar *const a2dp_types[] = { "bta2dp", "bta2dpforalien", NULL };
+/* A Bluetooth headset's calls: the HAL does the SCO link (droid card ports). */
+static const gchar *const sco_types[] = {
+  "bthsp", "bthspforcall", "bthspforalien", "bthfp", "bthfpforcall", "bthfpforalien", NULL
+};
 /* Jacks: nothing plugged; the voice call port is always there. */
 static const gchar *const unplugged[] = {
   "headset", "headphone", "usbdevice", "usbheadset", "usbmicrophone", NULL
@@ -170,6 +175,11 @@ struct _WpSailfishPlugin
   guint jack_watch;
   guint jacks;              /* bits of jack_types: what is plugged in */
   guint keepalive;          /* mce's heartbeat while audio runs */
+  WpObjectManager *btcards; /* the Bluetooth cards */
+  gboolean sco;             /* a headset carries the call */
+  gboolean muted;           /* the call's microphone button */
+  guint sco_timer;          /* waits for the headset's HFP sink */
+  GPid sco_pid;             /* its silent stream (pw-cat), 0: none */
   gint keepalive_period;    /* s, as mce asks */
   gchar *policy_media;      /* ohmd's media_state */
   gchar *address, *socket_path;
@@ -412,16 +422,15 @@ active_step (WpSailfishPlugin *self)
 
 /* The droid node keeps the level until the call starts: it can go at any
  * time. */
+/* A parameter for the droid plugin, on its primary output node. */
 static void
-send_call_volume (WpSailfishPlugin *self)
+send_droid_param (WpSailfishPlugin *self, const gchar *key, const gchar *value)
 {
   g_autoptr (WpNode) node = NULL;
   g_autoptr (WpSpaPodBuilder) b = NULL;
   g_autoptr (WpSpaPod) params = NULL;
-  gchar v[G_ASCII_DTOSTR_BUF_SIZE];
-  guint step = self->emergency ? self->calls.n - 1 : self->call_step;
 
-  if (!self->nodes || !self->calls.n)
+  if (!self->nodes)
     return;
   node = wp_object_manager_lookup (self->nodes, WP_TYPE_NODE,
       WP_CONSTRAINT_TYPE_PW_PROPERTY, "device.api", "=s", "droid-hal",
@@ -430,14 +439,25 @@ send_call_volume (WpSailfishPlugin *self)
       WP_CONSTRAINT_TYPE_PW_PROPERTY, "card.profile.device", "=s", "0", NULL);
   if (!node)
     return;
-  g_ascii_formatd (v, sizeof v, "%.3f", self->calls.gain[step]);
   b = wp_spa_pod_builder_new_struct ();
-  wp_spa_pod_builder_add_string (b, "droid.voice-volume");
-  wp_spa_pod_builder_add_string (b, v);
+  wp_spa_pod_builder_add_string (b, key);
+  wp_spa_pod_builder_add_string (b, value);
   params = wp_spa_pod_builder_end (b);
   wp_pipewire_object_set_param (WP_PIPEWIRE_OBJECT (node), "Props", 0,
       wp_spa_pod_new_object ("Spa:Pod:Object:Param:Props", "Props",
           "params", "P", params, NULL));
+}
+
+static void
+send_call_volume (WpSailfishPlugin *self)
+{
+  gchar v[G_ASCII_DTOSTR_BUF_SIZE];
+  guint step = self->emergency ? self->calls.n - 1 : self->call_step;
+
+  if (!self->calls.n)
+    return;
+  g_ascii_formatd (v, sizeof v, "%.3f", self->calls.gain[step]);
+  send_droid_param (self, "droid.voice-volume", v);
   wp_info_object (self, "call volume: step %u, %s", step, v);
 }
 
@@ -1691,8 +1711,10 @@ send_full_state (WpSailfishPlugin *self)
   send_states (self, bt_types, 0);
   send_states (self, droid_types, 0);
   send_states (self, droid_types, 1);
-  if (self->bt)
+  if (self->bt) {
     send_states (self, a2dp_types, 1);
+    send_states (self, sco_types, 1);
+  }
   send_ports (self, unplugged, 0);
   send_jacks (self, self->jacks);
   send_ports (self, (const gchar *const[]) { "voicecall", NULL }, 1);
@@ -1702,13 +1724,15 @@ send_full_state (WpSailfishPlugin *self)
 static void
 update_bt (WpSailfishPlugin *self)
 {
-  gboolean bt = any_node (self, "Audio/Sink", "bluez5", FALSE);
+  /* The HFP profile swap takes the sink away for a moment: not "off" in a call. */
+  gboolean bt = self->sco || any_node (self, "Audio/Sink", "bluez5", FALSE);
 
   if (bt == self->bt)
     return;
   self->bt = bt;
   if (self->registered) {
     send_states (self, a2dp_types, bt);
+    send_states (self, sco_types, bt);
     wp_info_object (self, "Bluetooth %s, told ohmd", bt ? "on" : "off");
   }
 }
@@ -1722,6 +1746,8 @@ set_call (WpSailfishPlugin *self, gboolean call, gboolean voip)
   self->voip = call && voip;
   if (call != self->call) {
     self->call = call;
+    if (!call)
+      self->muted = FALSE;  /* the plugin lets the uplink go at the end of the call */
     wp_info_object (self, "call %s", call ? "active" : "inactive");
     emit (self, "CallStateChanged", g_variant_new ("(s)", call ? "active" : "inactive"));
     refresh_media (self);
@@ -1887,6 +1913,80 @@ on_card_added (WpObjectManager *om, WpPipewireObject *card, WpSailfishPlugin *se
   apply_card (self);
 }
 
+/* --- a Bluetooth headset in a call ---
+ * The HAL carries the voice to the headset (droid card, port bluetooth_sco), but
+ * BlueZ/oFono open the SCO link only for a running HFP sink, as PulseAudio's
+ * module did. So the headset card goes to its HFP profile and a silent stream
+ * keeps that sink running; after the call the card returns to A2DP. */
+
+static void
+on_sco_exit (GPid pid, gint status, gpointer data)
+{
+  WpSailfishPlugin *self = data;
+
+  g_spawn_close_pid (pid);
+  if (self->sco_pid == pid)
+    self->sco_pid = 0;
+}
+
+static gboolean
+sco_stream (gpointer data)
+{
+  WpSailfishPlugin *self = data;
+  g_autoptr (WpPipewireObject) card = NULL;
+  g_autofree gchar *target = NULL;
+  g_autoptr (GError) err = NULL;
+  const gchar *name;
+  GPid pid;
+  gchar *argv[] = { (gchar *) "pw-cat", (gchar *) "--playback", (gchar *) "--raw",
+      (gchar *) "--rate", (gchar *) "8000", (gchar *) "--channels", (gchar *) "1",
+      (gchar *) "--format", (gchar *) "s16", (gchar *) "--target", NULL,
+      (gchar *) "/dev/zero", NULL };
+
+  self->sco_timer = 0;
+  card = self->btcards ? wp_object_manager_lookup (self->btcards, WP_TYPE_DEVICE, NULL) : NULL;
+  name = card ? wp_pipewire_object_get_property (card, "device.name") : NULL;
+  if (!self->sco || self->sco_pid || !name || !g_str_has_prefix (name, "bluez_card."))
+    return G_SOURCE_REMOVE;
+  target = g_strdup_printf ("bluez_output.%s.1", name + strlen ("bluez_card."));
+  argv[10] = target;
+  if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD |
+      G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid, &err)) {
+    wp_warning_object (self, "headset call: pw-cat: %s", err->message);
+    return G_SOURCE_REMOVE;
+  }
+  self->sco_pid = pid;
+  g_child_watch_add (pid, on_sco_exit, self);
+  wp_info_object (self, "headset call: silent stream on %s", target);
+  return G_SOURCE_REMOVE;
+}
+
+/* The call's route is a Bluetooth one (on), or it is not (off). */
+static void
+set_sco (WpSailfishPlugin *self, gboolean on)
+{
+  g_autoptr (WpPipewireObject) card = NULL;
+  const gchar *profile = on ? "headset-head-unit" : "a2dp-sink";
+  gint i;
+
+  if (on == self->sco)
+    return;
+  self->sco = on;
+  g_clear_handle_id (&self->sco_timer, g_source_remove);
+  if (!on && self->sco_pid)
+    kill (self->sco_pid, SIGTERM);
+  card = self->btcards ? wp_object_manager_lookup (self->btcards, WP_TYPE_DEVICE, NULL) : NULL;
+  if (card && (i = param_index (card, "EnumProfile", profile)) >= 0) {
+    wp_info_object (self, "headset call %s: profile %s", on ? "on" : "off", profile);
+    wp_pipewire_object_set_param (card, "Profile", 0,
+        wp_spa_pod_new_object ("Spa:Pod:Object:Param:Profile", "Profile",
+            "index", "i", i, NULL));
+  }
+  /* The HFP sink appears a moment after the profile. */
+  if (on)
+    self->sco_timer = g_timeout_add (1500, sco_stream, self);
+}
+
 /* ohmd's route ("sink", "earpieceforcall", "hp"): its port and card profile
  * from xpolicy.conf; the mode picks the volume steps. */
 static void
@@ -1898,6 +1998,8 @@ set_route (WpSailfishPlugin *self, const gchar *type, const gchar *device, const
 
   if (d < 0 || !device)
     return;
+  if (d == 0)
+    set_sco (self, g_str_has_prefix (device, "bthsp") || g_str_has_prefix (device, "bthfp"));
   key = g_strdup_printf ("%s:%s", type, device);
   port = resolve (self, g_hash_table_lookup (self->ports, key));
   profile = resolve (self, g_hash_table_lookup (self->profiles, device));
@@ -1936,7 +2038,19 @@ handle_action (WpSailfishPlugin *self, const gchar *name, GVariant *args)
     return;
   }
   if (!g_str_equal (name, OHM_IFACE ".context")) {
-    /* cork: the apps' resource policy; mute: ohmd only sends nullsource */
+    /* cork: the apps' resource policy */
+    /* The microphone button: one audio_mute for the call's source, "voicecall". */
+    if (g_str_equal (name, OHM_IFACE ".audio_mute") && self->call &&
+        !g_strcmp0 (arg_str (args, "device"), "voicecall")) {
+      gboolean mute = !g_strcmp0 (arg_str (args, "mute"), "muted");
+
+      if (mute != self->muted) {
+        self->muted = mute;
+        send_droid_param (self, "droid.uplink-mute", mute ? "on" : "off");
+        wp_info_object (self, "microphone %s", mute ? "muted" : "on");
+      }
+      return;
+    }
     if (!g_str_equal (name, OHM_IFACE ".audio_mute")) {
       g_autofree gchar *text = g_variant_print (args, FALSE);
       wp_debug_object (self, "%s %s", name + strlen (OHM_IFACE "."), text);
@@ -2302,6 +2416,13 @@ wp_sailfish_plugin_enable (WpPlugin *plugin, WpTransition *transition)
       G_CALLBACK (on_card_added), self, 0);
   wp_core_install_object_manager (core, self->cards);
 
+  self->btcards = wp_object_manager_new ();
+  wp_object_manager_add_interest (self->btcards, WP_TYPE_DEVICE,
+      WP_CONSTRAINT_TYPE_PW_PROPERTY, "device.api", "=s", "bluez5", NULL);
+  wp_object_manager_request_object_features (self->btcards, WP_TYPE_DEVICE,
+      WP_PIPEWIRE_OBJECT_FEATURES_ALL);
+  wp_core_install_object_manager (core, self->btcards);
+
   g_signal_connect_object (self->mixer, "changed", G_CALLBACK (on_mixer_changed), self, 0);
   g_signal_connect_object (self->defaults, "changed", G_CALLBACK (on_defaults_changed), self, 0);
 
@@ -2363,6 +2484,10 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
   g_clear_pointer (&self->want_profile, g_free);
   g_clear_pointer (&self->mode, g_free);
   g_clear_object (&self->cards);
+  g_clear_object (&self->btcards);
+  g_clear_handle_id (&self->sco_timer, g_source_remove);
+  if (self->sco_pid)
+    kill (self->sco_pid, SIGTERM);
   g_clear_pointer (&self->mv_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->lookup_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->sr_info, g_dbus_node_info_unref);
