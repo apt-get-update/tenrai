@@ -1,0 +1,17 @@
+# Tenrai: PipeWire, started by pulseaudio.service when switched (tenrai-switch).
+[Unit]
+Description=PipeWire (Tenrai)
+After=pre-user-session.target
+Requires=dbus.socket
+
+[Service]
+# As pulseaudio.service: the vendor namespace lets the HAL find libaudiohal.
+EnvironmentFile=-/etc/sysconfig/pulseaudio
+Environment=LD_BIND_NOW=1
+# The AIDL HAL serves one client: a fresh one, as pulseaudio.service does.
+ExecStartPre=/usr/bin/setprop ctl.stop vendor.audio-hal-aidl
+ExecStartPre=/usr/bin/setprop ctl.start vendor.audio-hal-aidl
+ExecStartPre=/bin/sleep 1
+ExecStart=/usr/bin/pipewire
+Restart=always
+RestartSec=1

@@ -1,0 +1,10 @@
+# Tenrai: WirePlumber with the droid monitor and the Sailfish module.
+[Unit]
+Description=WirePlumber (Tenrai)
+BindsTo=tenrai-pipewire.service
+After=tenrai-pipewire.service
+
+[Service]
+ExecStart=/usr/bin/wireplumber
+Restart=always
+RestartSec=1

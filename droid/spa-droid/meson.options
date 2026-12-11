@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 misc-de
+# SPDX-License-Identifier: MIT
+option('droid_src', type : 'string', value : '',
+  description : 'Path to the pulseaudio-modules-droid source tree ' +
+                '(the directory containing src/common). Empty means ' +
+                'droid/pulseaudio-modules-droid.')

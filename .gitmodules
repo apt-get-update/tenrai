@@ -1,0 +1,16 @@
+[submodule "pipewire/upstream"]
+	path = pipewire/upstream
+	url = https://gitlab.freedesktop.org/pipewire/pipewire.git
+	ignore = dirty
+[submodule "wireplumber/upstream"]
+	path = wireplumber/upstream
+	url = https://gitlab.freedesktop.org/pipewire/wireplumber.git
+	ignore = dirty
+[submodule "droid/pulseaudio-modules-droid"]
+	path = droid/pulseaudio-modules-droid
+	url = https://github.com/mer-hybris/pulseaudio-modules-droid
+	ignore = dirty
+[submodule "fdk-aac/upstream"]
+	path = fdk-aac/upstream
+	url = https://gitlab.freedesktop.org/wtaymans/fdk-aac-stripped.git
+	ignore = dirty

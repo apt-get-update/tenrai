@@ -1,0 +1,43 @@
+= 天籟 Tenrai
+
+PipeWire on Sailfish OS, for the Jolla Phone 2026 (JP2601).
+
+WARNING: Tenrai changes the audio of the whole phone and is highly experimental. It is optional: Ryūgin and Fuyō play the same without it.
+
+It brings Bluetooth absolute volume (the phone's keys and the headset move together) and better Bluetooth sound (AAC). Both are still being tuned.
+
+== What is in it
+
+* `pipewire/`, `wireplumber/`: RPM specs and upstream sources (submodules). Installed, they stay switched off.
+* `droid/`: the SPA plugin that plays and records through the phone's Android audio HAL.
+** `spa-droid/`: from https://github.com/misc-de/furios_pipewire[furios_pipewire] (MIT).
+** `pulseaudio-modules-droid/`: Jolla's droid code (LGPL-2.1), built into the plugin.
+** `android-headers/`: AOSP 16 headers (Apache-2.0).
+** `wireplumber/droid.lua`: the WirePlumber monitor that makes the droid nodes, from furios_pipewire (MIT).
+* `sailfish/`: the WirePlumber module that speaks to lipstick (volume bar and keys) as PulseAudio did.
+* `dist/`, `rpm/tenrai.spec`: the phone's package: configs, user units, `tenrai-switch`.
+* `test/`: plays a sound through PipeWire, with PulseAudio stopped for a few seconds.
+
+== Build and test
+
+[source,sh]
+----
+git submodule update --init
+./build.sh        # cross-builds build/droid and build/sailfish
+test/run.sh       # PulseAudio off, a sound on the speaker, PulseAudio on
+----
+
+== Install and switch
+
+[source,sh]
+----
+./package.sh                                  # RPMS/tenrai-*.rpm (needs the pipewire and wireplumber RPMs)
+devel-su pkcon install-local tenrai-*.rpm     # on the phone: nothing changes yet
+tenrai-switch pipewire                        # PipeWire takes PulseAudio's place, kept across reboots;
+                                              # run it again after a PipeWire upgrade (restarts it all)
+tenrai-switch pulseaudio                      # back
+----
+
+== Licence
+
+Tenrai's own code is under the WTFPL (`LICENSE`). The parts listed above keep their own licences. The built plugin contains LGPL-2.1 code: see `droid/spa-droid/NOTICE`.

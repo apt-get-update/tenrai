@@ -1,0 +1,193 @@
+#!/bin/sh
+# Tenrai test: PulseAudio off, PipeWire + WirePlumber play (speaker, mic or bt), PulseAudio on.
+cd "$HOME/tenrai-dl"
+MODE=$1
+[ "$MODE" = bt ] && { WP_PROFILE=tenrai-bt; WATCHDOG=${WATCHDOG:-120}; }
+[ "$MODE" = keys ] && WATCHDOG=${WATCHDOG:-60}
+[ "$MODE" = pause ] && WATCHDOG=${WATCHDOG:-90}
+[ "$MODE" = route ] && WATCHDOG=${WATCHDOG:-100}
+[ "$MODE" = levels ] && WATCHDOG=${WATCHDOG:-40}
+[ "$MODE" = sounds ] && WATCHDOG=${WATCHDOG:-60}
+[ "$MODE" = keepalive ] && WATCHDOG=${WATCHDOG:-220}
+mkdir -p spa/droid lib && cp libspa-droid.so spa/droid/ && cp libwireplumber-module-sailfish.so lib/
+export WIREPLUMBER_MODULE_DIR=$HOME/tenrai-dl/lib:/usr/lib64/wireplumber-0.5
+T=$(mktemp -d)
+export XDG_RUNTIME_DIR=$T XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$HOME/tenrai-dl/cfg
+export SPA_PLUGIN_DIR=/usr/lib64/spa-0.2:$HOME/tenrai-dl/spa
+export XDG_DATA_HOME=$HOME/tenrai-dl/data
+# As Jolla's pulseaudio.service: the vendor namespace lets the HAL find libaudiohal.
+export HYBRIS_USE_VENDOR_NAMESPACE=yes LD_BIND_NOW=1
+export DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/dbus/user_bus_socket}
+D=/org/bluez/hci1/dev_97_6A_D5_01_7B_5B
+bt_reconnect() {
+	busctl --system call org.bluez $D org.bluez.Device1 Disconnect; sleep 3
+	busctl --system call org.bluez $D org.bluez.Device1 Connect; sleep 4
+}
+bt_volume() {
+	TR=$(busctl --system tree org.bluez --list | grep "^$D/.*fd[0-9]*$" | head -1)
+	busctl --system get-property org.bluez "$TR" org.bluez.MediaTransport1 Volume | cut -d" " -f2
+}
+cleanup() {
+  pkill -P $$ 2>/dev/null; kill $WD $CAT $WP $PW 2>/dev/null; sleep 1
+  XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user unmask --runtime pulseaudio
+  XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user start pulseaudio
+  # ngfd hands its levels over only when it starts: give them back to PulseAudio.
+  case $MODE in levels|sounds) XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart ngfd;; esac
+  [ "$MODE" = bt ] && { sleep 3; bt_reconnect; }
+  echo "pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"
+}
+trap cleanup EXIT INT TERM
+# Masked until the end: an alarm starts the user session again, and with it PulseAudio.
+XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user mask --runtime pulseaudio
+XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop pulseaudio; sleep 1
+# The AIDL HAL serves one client: restart it, as pulseaudio.service does.
+setprop ctl.stop vendor.audio-hal-aidl; setprop ctl.start vendor.audio-hal-aidl; sleep 1
+( sleep ${WATCHDOG:-30}; echo "watchdog: stop"; kill $$ ) & WD=$!
+PIPEWIRE_DEBUG=3 pipewire > pw.log 2>&1 & PW=$!
+sleep 1.5
+WIREPLUMBER_DEBUG=2,m-sailfish:5 wireplumber ${WP_PROFILE:+-p $WP_PROFILE} > wp.log 2>&1 & WP=$!
+sleep 2.5
+if [ "$1" = bt ]; then
+	# The A2DP link moves to PipeWire; then PipeWire sets the volume and we read it back from bluez.
+	bt_reconnect
+	for i in 1 2 3 4 5 6 7 8 9 10; do BT=$(wpctl status | sed -n '/Sinks:/,/Sources:/p' | sed -n 's/^[ │*]*\([0-9]*\)\. .*Q\.1513.*/\1/p' | head -1); [ -n "$BT" ] && break; sleep 1; done
+	echo "bluetooth sink: ${BT:-none}"; wpctl status | sed -n '/Sinks:/,/Sources:/p'
+	pw-cat -p --volume 0.5 song.flac & CAT=$!
+	sleep 4; pw-link -l | grep -A1 bluez
+	for v in 0.2 0.4 0.6; do  # never full: absolute volume drives the headphones' own amplifier
+		wpctl set-volume "$BT" $v; sleep 5
+		echo "set $v -> bluez Volume $(bt_volume) / 127"
+	done
+	# The cue: the music drops to quiet; then the volume buttons for 24 s.
+	wpctl set-volume "$BT" 0.2
+	echo "now: the volume buttons on the headphones (24 s)"
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 2; echo "PipeWire $(wpctl get-volume "$BT") | bluez $(bt_volume)"; done
+	kill $CAT; sleep 1
+elif [ "$1" = keys ]; then
+	# The volume bar: lipstick finds the module as it found PulseAudio. Step 4 first (quiet).
+	A=unix:path=$T/pulse/dbus-socket
+	P="/com/meego/mainvolume2 org.freedesktop.DBus.Properties"
+	step() { dbus-send --peer=$A --print-reply $P.Get string:com.Meego.MainVolume2 string:CurrentStep | sed -n 's/.*uint32 //p'; }
+	dbus-send --peer=$A --print-reply $P.Set string:com.Meego.MainVolume2 string:CurrentStep variant:uint32:4 >/dev/null
+	echo "step $(step) of $(dbus-send --peer=$A --print-reply $P.Get string:com.Meego.MainVolume2 string:StepCount | sed -n 's/.*uint32 //p') -> $(wpctl get-volume @DEFAULT_AUDIO_SINK@)"
+	pw-cat -p song.flac & CAT=$!
+	echo "now: the volume keys on the phone (30 s)"
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 2; echo "step $(step) | $(wpctl get-volume @DEFAULT_AUDIO_SINK@)"; done
+	kill $CAT; sleep 1
+elif [ "$1" = ohm ]; then
+	# Silent (zeros, never a song): the module registers with ohmd and gets the policy state back;
+	# muted streams, a plain one, then an alarm and a ringtone, go into their
+	# groups; ohmd's limits land on the plain one.
+	sleep 6
+	pw-cat -p --raw --volume 0.5 --format s16 --rate 48000 --channels 2 - < /dev/zero & CAT=$!
+	sleep 1; ID=$(sed -n 's/.*stream \([0-9]*\) .*: othermedia$/\1/p' wp.log | tail -1)
+	limit() { echo "othermedia stream $ID, volume factor $(pw-cli e "$ID" Props | grep -A1 "Props:volume " | sed -n 's/.*Float //p')"; }
+	for e in alarm-clock-elapsed phone-incoming-call; do
+		pw-cat -p --raw --format s16 --rate 48000 --channels 2 -P "{ event.id = \"$e\" }" - < /dev/zero & A=$!
+		sleep 3; limit; kill $A; sleep 2
+	done
+	limit; kill $CAT; sleep 1
+	for p in CallState MediaState; do
+		echo "$p: $(dbus-send --peer=unix:path=$T/pulse/dbus-socket --print-reply /com/meego/mainvolume2 org.freedesktop.DBus.Properties.Get string:com.Meego.MainVolume2 string:$p | sed -n 's/.*string "\(.*\)"/\1/p')"
+	done
+	grep -E "m-sailfish.*(ohmd|context|route|cork|call|media|Bluetooth|stream|limit)" wp.log | grep -v uncorked | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -40
+elif [ "$1" = pause ]; then
+	# Quiet music in the Jolla Media Player (through pipewire-pulse), then a real alarm:
+	# does ohmd's resource policy make the player pause itself?
+	pipewire-pulse > pp.log 2>&1 &
+	sleep 2; wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3
+	# Sailjail lets the player read Downloads only; the copy goes after the test.
+	F=$HOME/Downloads/tenrai-test.$(echo "${SONG:-song.flac}" | sed "s/.*\\.//"); cp "${SONG:-song.flac}" "$F"
+	# As the home screen opens a file: D-Bus starts the player in the user's session.
+	# A file sent while it starts is lost: wake it first.
+	dbus-send --session --print-reply --dest=com.jolla.mediaplayer /com/jolla/mediaplayer/ui org.freedesktop.DBus.Peer.Ping >/dev/null; sleep 3
+	dbus-send --session --print-reply --dest=com.jolla.mediaplayer /com/jolla/mediaplayer/ui com.jolla.mediaplayer.ui.openUrl array:string:"file://$F" >/dev/null
+	status() { M=$(busctl --user list 2>/dev/null | grep -o "org.mpris.MediaPlayer2.jolla-mediaplayer[^ ]*" | head -1)
+		dbus-send --print-reply --dest=$M /org/mpris/MediaPlayer2 org.freedesktop.DBus.Properties.Get string:org.mpris.MediaPlayer2.Player string:PlaybackStatus 2>/dev/null | sed -n 's/.*string "\(.*\)"/\1/p'; }
+	sleep 8; echo "player: $(status)"
+	[ -z "$NOALARM" ] && { timedclient-qt5 -e'APPLICATION=nemoalarms;TITLE=Tenrai;type=countdown;alarm;reminder;ticker=10'; echo "alarm in 10 s: dismiss it on the screen"; }
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28; do sleep 2; echo "$(date +%T) player: $(status) | pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"; done
+	pkill -f /usr/bin/jolla-mediaplayer; rm -f "$F"
+	grep -E "m-sailfish.*(ohmd|cork|media|stream|limit)" wp.log | grep -v uncorked | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -30
+elif [ "$1" = route ]; then
+	# Silent: ohmd's routes land on the droid card (profile, active routes); with CALL=1
+	# a phone call within 60 s should move them to the earpiece and back; with JACK=1
+	# headphones plugged in within 30 s should take the sound.
+	C=$(pw-cli ls Device | awk '/^\tid /{id=$2} /device.api = "droid-hal"/{print id+0; exit}')
+	card() { echo "$(pw-cli e "$C" Profile | grep -m1 -o 'String "[^"]*"') |$(pw-cli e "$C" Route | grep -o 'String "[a-z]*-[a-z_]*"' | sort -u | tr '\n' ' ')"; }
+	sleep 3; echo "card $C: $(card)"
+	[ -n "$DUMP" ] && for p in EnumRoute Route EnumProfile; do echo "$p:"; pw-cli e "$C" $p | grep -E "(index|name|device|available)\b" -A1 | grep -oE "(Int|String|Id) .*" | paste -sd" " | sed "s/Int \([0-9]*\) String/\n  \1/g"; done
+	# HIDL=1: Android's audio passthrough helper runs too and logs what it gets.
+	[ -n "$HIDL" ] && { HYBRIS_USE_VENDOR_NAMESPACE=yes /usr/libexec/audiosystem-passthrough/audiosystem-passthrough \
+		-v -t af -i 18 -a unix:path=$T/pulse/dbus-socket > hidl.log 2>&1 & H=$!; }
+	[ -n "$CALL" ] && { echo "now: call the phone, answer, speaker on and off, hang up (60 s)"
+		for i in $(seq 20); do sleep 3; echo "$(date +%T) $(card)"; done; }
+	[ -n "$JACK" ] && { echo "now: plug the headphones in, wait, pull them out (30 s)"
+		for i in $(seq 10); do sleep 3; echo "$(date +%T) $(card)"; done; }
+	[ -n "$HIDL" ] && { kill $H; echo "--- passthrough:"; tail -40 hidl.log; }
+	grep -E "m-sailfish.*(route|card|call|steps|jack)" wp.log | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -40
+elif [ "$1" = levels ]; then
+	# Silent: ngfd, restarted, hands its levels to the module; zeros played as
+	# the ringtone get the ringtone's level.
+	pipewire-pulse > pp.log 2>&1 &
+	XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart ngfd; sleep 6
+	E=$(dbus-send --peer=unix:path=$T/pulse/dbus-socket --print-reply /org/pulseaudio/stream_restore1 \
+		org.PulseAudio.Ext.StreamRestore1.GetEntryByName string:x-ringtone-volume | sed -n 's/.*object path "\(.*\)"/\1/p')
+	echo "ringtone entry: $E"
+	PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native paplay --raw --client-name=tenrai-levels \
+		--property=module-stream-restore.id=x-ringtone-volume /dev/zero & CAT=$!
+	sleep 2; N=$(pw-cli ls Node | awk '/^\tid /{id=$2} /tenrai-levels/{print id+0; exit}')
+	echo "stream $N: $(wpctl get-volume "$N")"
+	kill $CAT; sleep 1
+	grep -E "m-sailfish.*(level|stream [0-9]+:|keepalive)" wp.log | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -30
+elif [ "$1" = keepalive ]; then
+	# Silent: zeros play 2 min with the screen off, the phone must not suspend;
+	# then 1 min with nothing playing, where it may.
+	suspends() { cat /sys/power/suspend_stats/success; }
+	pw-cat -p --raw --format s16 --rate 48000 --channels 2 - < /dev/zero & CAT=$!
+	sleep 2; dbus-send --system --type=method_call --dest=com.nokia.mce /com/nokia/mce/request \
+		com.nokia.mce.request.req_display_state_off
+	S=$(suspends); sleep 120; echo "suspends while playing: $(($(suspends) - S))"
+	kill $CAT; S=$(suspends); sleep 60; echo "suspends after: $(($(suspends) - S))"
+	grep -E "m-sailfish.*keepalive" wp.log | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //'
+elif [ "$1" = sounds ]; then
+	# Audible, on the speaker at the phone's own levels: the ringtone 5 s, a
+	# message tone, three dial tones.
+	pipewire-pulse > pp.log 2>&1 &
+	XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart ngfd; sleep 6
+	# One connection: ngfd stops an event when its client goes away.
+	python3 - <<'PY'
+import time
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+def ngf(method, args, kind):
+    r = bus.call_sync("com.nokia.NonGraphicFeedback1.Backend", "/com/nokia/NonGraphicFeedback1",
+        "com.nokia.NonGraphicFeedback1", method, GLib.Variant(kind, args), None, 0, -1)
+    return r.unpack()[0] if r and r.n_children() else None
+def play(event, props={}, secs=1.0):
+    print(event, flush=True)
+    i = ngf("Play", (event, props), "(sa{sv})")
+    time.sleep(secs)
+    try: ngf("Stop", (i,), "(u)")
+    except GLib.Error: pass  # a short tone is over already
+play("ringtone", secs=5); time.sleep(2)
+play("sms_exists", secs=4)  # "sms" itself only vibrates
+for d in (1, 2, 3):
+    play("dtmf", {"tonegen.value": GLib.Variant("u", d)}, 0.3); time.sleep(0.3)
+PY
+	sleep 1
+	grep -E "m-sailfish.*(stream [0-9]+|limit cstone)" wp.log | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -20
+	grep -i -E "error|warn" pp.log | tail -5
+elif [ "$1" = mic ]; then
+	# Speak after the beep: 4 s from the microphone, then played back.
+	pw-cat -p --volume 0.5 /usr/share/sounds/jolla-ambient/stereo/general_warning.wav 2>/dev/null
+	pw-record --rate 48000 --channels 1 mic.wav & CAT=$!
+	sleep 4; kill -INT $CAT; wait $CAT
+	pw-cat -p mic.wav; echo "pw-cat exit $?"
+else
+	pw-cat -p --volume 0.5 "${1:-/usr/share/sounds/jolla-ringtones/stereo/jolla-messagetone.ogg}" & CAT=$!
+	sleep 1; pw-link -l
+	wait $CAT; echo "pw-cat exit $?"
+fi
+echo "--- pipewire:"; grep -E "^\[E\]|^\[W\]|droid" pw.log | tail -20
+echo "--- wireplumber:"; grep -v "^$" wp.log | tail -25
