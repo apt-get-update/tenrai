@@ -34,7 +34,7 @@ test/run.sh       # PulseAudio off, a sound on the speaker, PulseAudio on
 ./package.sh                                  # RPMS/tenrai-*.rpm (needs the pipewire and wireplumber RPMs)
 devel-su pkcon install-local tenrai-*.rpm     # on the phone: nothing changes yet
 tenrai-switch pipewire                        # PipeWire takes PulseAudio's place, kept across reboots;
-                                              # run it again after a PipeWire upgrade (restarts it all)
+                                              # a PipeWire upgrade restarts it by itself
 tenrai-switch pulseaudio                      # back
 ----
 

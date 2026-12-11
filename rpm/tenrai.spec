@@ -9,6 +9,8 @@ AutoReqProv: no
 Requires:   pipewire >= 1.6.12
 Requires:   wireplumber >= 0.5.19
 Requires:   systemd
+# The volume steps and levels the glue module reads: /etc/pulse and /var/lib/nemo-pulseaudio-parameters.
+Requires:   droid-config-pulseaudio-settings
 
 %global debug_package %{nil}
 %global __os_install_post %{nil}
@@ -31,6 +33,18 @@ install -Dm644 $R/dist/systemd/90-tenrai.conf %{buildroot}%{_datadir}/tenrai/90-
 install -Dm755 $R/dist/tenrai-switch %{buildroot}%{_bindir}/tenrai-switch
 install -Dm644 $R/droid/spa-droid/NOTICE %{buildroot}%{_datadir}/licenses/%{name}/NOTICE
 
+%preun
+# Removed while switched: PulseAudio must come back (Sailfish has one user).
+if [ $1 -eq 0 ]; then rm -f /home/*/.config/systemd/user/pulseaudio.service.d/90-tenrai.conf; fi
+
+%triggerin -- pipewire, wireplumber
+# New daemons on disk, old ones still running: restart them for every user who
+# has switched (tenrai-switch is idempotent). Also runs when tenrai itself is installed.
+for f in /home/*/.config/systemd/user/pulseaudio.service.d/90-tenrai.conf; do
+	[ -e "$f" ] || continue
+	su -s /bin/sh "$(stat -c %U "$f")" -c "/usr/bin/tenrai-switch pipewire" >/dev/null 2>&1 || :
+done
+
 %files
 %{_libdir}/spa-0.2/droid
 %{_libdir}/wireplumber-0.5/libwireplumber-module-sailfish.so
@@ -38,7 +52,6 @@ install -Dm644 $R/droid/spa-droid/NOTICE %{buildroot}%{_datadir}/licenses/%{name
 %{_datadir}/wireplumber/wireplumber.conf.d/40-tenrai.conf
 %{_datadir}/pipewire/pipewire.conf.d/40-tenrai.conf
 %{_datadir}/pipewire/pipewire-pulse.conf.d/40-tenrai.conf
-%{_datadir}/pipewire/pipewire-pulse.conf.d/60-tenrai-ngfd.conf
 %{_userunitdir}/tenrai-*.service
 %{_datadir}/tenrai
 %{_bindir}/tenrai-switch

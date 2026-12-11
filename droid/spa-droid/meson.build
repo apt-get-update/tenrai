@@ -81,7 +81,8 @@ droid_common = static_library('droid-common',
 
 executable('dump-droid-config', 'tools/dump-droid-config.c',
   include_directories : [compat_inc, droid_inc, android_inc],
-  link_with : droid_common)
+  link_with : droid_common,
+  build_by_default : false)
 
 # --- SPA-Plugin ---
 spa_dep = dependency('libspa-0.2')
@@ -159,16 +160,19 @@ compat_test = executable('test-compat',
 test('compat', compat_test)
 
 executable('probe-droid-device', 'tools/probe-droid-device.c',
-  dependencies : [spa_dep, cc.find_library('dl', required : false)])
+  dependencies : [spa_dep, cc.find_library('dl', required : false)],
+  build_by_default : false)
 
 executable('probe-droid-hal', 'tools/probe-droid-hal.c',
   include_directories : [compat_inc, droid_inc, android_inc],
   link_with : droid_common,
   dependencies : [hybris_dep, hw_dep,
-                  cc.find_library('pthread', required : false)])
+                  cc.find_library('pthread', required : false)],
+  build_by_default : false)
 
 executable('probe-droid-node', 'tools/probe-droid-node.c',
-  dependencies : [spa_dep, cc.find_library('dl', required : false)])
+  dependencies : [spa_dep, cc.find_library('dl', required : false)],
+  build_by_default : false)
 
 # A SCO link of our own, with no PipeWire in between - see tools/probe-bt-sco.c
 # probe-bt-sco: needs libbluetooth (not in the Sailfish SDK)
@@ -179,11 +183,13 @@ executable('probe-bt-sco-out', 'tools/probe-bt-sco-out.c',
   link_with : droid_common,
   dependencies : [hybris_dep, hw_dep,
                   cc.find_library('m', required : false),
-                  cc.find_library('pthread', required : false)])
+                  cc.find_library('pthread', required : false)],
+  build_by_default : false)
 
 executable('probe-bt-sco-in', 'tools/probe-bt-sco-in.c',
   include_directories : [compat_inc, droid_inc, android_inc],
   link_with : droid_common,
   dependencies : [hybris_dep, hw_dep,
                   cc.find_library('m', required : false),
-                  cc.find_library('pthread', required : false)])
+                  cc.find_library('pthread', required : false)],
+  build_by_default : false)

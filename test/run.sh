@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copies the plugin and the test to the phone and plays a sound through PipeWire.
-#   ./run.sh [sound file on the phone]
+#   ./run.sh [mode: see tenrai-test.sh] or [sound file on the phone]
 set -e
 cd "$(dirname "$0")"
 PHONE=${PHONE:-jolla}

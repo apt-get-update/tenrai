@@ -36,6 +36,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <linux/input.h>
 
 WP_DEFINE_LOCAL_LOG_TOPIC ("m-sailfish")
@@ -151,6 +152,7 @@ struct entry {
 /* A client on the peer socket and the signals it asked for. */
 struct peer {
   GDBusConnection *conn;
+  guint filter;             /* peer_filter's id; GDBus frees the peer with it */
   GMutex lock;              /* the filter runs in GDBus' worker thread */
   GPtrArray *signals;       /* "com.Meego.MainVolume2.StepsUpdated", ... */
 };
@@ -182,6 +184,7 @@ struct _WpSailfishPlugin
   gboolean sco;             /* a headset carries the call */
   gboolean muted;           /* the call's microphone button */
   guint sco_timer;          /* waits for the headset's HFP sink */
+  guint sco_watch;          /* its child watch */
   GPid sco_pid;             /* its silent stream (pw-cat), 0: none */
   gint keepalive_period;    /* s, as mce asks */
   gchar *policy_media;      /* ohmd's media_state */
@@ -1029,13 +1032,22 @@ peer_filter (GDBusConnection *conn, GDBusMessage *msg, gboolean incoming, gpoint
   return NULL;
 }
 
+/* GDBus calls this when the filter is gone and no thread runs it any more. */
 static void
-peer_free (struct peer *p)
+peer_destroy (gpointer data)
 {
-  g_object_unref (p->conn);
+  struct peer *p = data;
+
   g_ptr_array_unref (p->signals);
   g_mutex_clear (&p->lock);
   g_free (p);
+}
+
+static void
+peer_free (struct peer *p)
+{
+  g_dbus_connection_remove_filter (p->conn, p->filter);
+  g_object_unref (p->conn);
 }
 
 static void
@@ -1061,7 +1073,7 @@ on_new_connection (GDBusServer *server, GDBusConnection *conn, WpSailfishPlugin 
   p->conn = g_object_ref (conn);
   p->signals = g_ptr_array_new_with_free_func (g_free);
   g_mutex_init (&p->lock);
-  g_dbus_connection_add_filter (conn, peer_filter, p, NULL);
+  p->filter = g_dbus_connection_add_filter (conn, peer_filter, p, peer_destroy);
   if (!g_dbus_connection_register_object (conn, MV_PATH, self->mv_info->interfaces[0],
           &mv_vtable, self, NULL, &error)) {
     wp_warning_object (self, "MainVolume2 not registered: %s", error->message);
@@ -1947,6 +1959,7 @@ on_sco_exit (GPid pid, gint status, gpointer data)
 {
   WpSailfishPlugin *self = data;
 
+  self->sco_watch = 0;
   g_spawn_close_pid (pid);
   if (self->sco_pid == pid)
     self->sco_pid = 0;
@@ -1979,7 +1992,7 @@ sco_stream (gpointer data)
     return G_SOURCE_REMOVE;
   }
   self->sco_pid = pid;
-  g_child_watch_add (pid, on_sco_exit, self);
+  self->sco_watch = g_child_watch_add (pid, on_sco_exit, self);
   wp_info_object (self, "headset call: silent stream on %s", target);
   return G_SOURCE_REMOVE;
 }
@@ -2510,8 +2523,13 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
   g_clear_object (&self->cards);
   g_clear_object (&self->btcards);
   g_clear_handle_id (&self->sco_timer, g_source_remove);
-  if (self->sco_pid)
+  if (self->sco_pid) {
+    /* No watch may fire on a plugin that is going: stop it, end pw-cat, reap it. */
+    g_clear_handle_id (&self->sco_watch, g_source_remove);
     kill (self->sco_pid, SIGTERM);
+    waitpid (self->sco_pid, NULL, 0);
+    self->sco_pid = 0;
+  }
   g_clear_pointer (&self->mv_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->lookup_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->sr_info, g_dbus_node_info_unref);

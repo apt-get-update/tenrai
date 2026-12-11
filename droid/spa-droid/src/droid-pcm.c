@@ -777,8 +777,11 @@ static void *writer_thread(void *arg)
 	if (chunk == 0 || chunk > RING_SIZE / 2)
 		chunk = 4096;
 	buf = malloc(chunk);
-	if (!buf)
+	if (!buf) {
+		hal_failed_set(this, true);
+		spa_log_error(this->log, NAME " no memory for the writer buffer");
 		return NULL;
+	}
 
 	while (true) {
 		uint32_t idx;
@@ -2326,29 +2329,23 @@ static int apply_mode(struct impl *this, const char *mode)
  * hal_open(). */
 int droid_node_set_route(const char *mix_port, const char *route);
 
-static struct impl *node_by_mix_port(const char *mix_port)
+/* The lock stays held while the route is applied: impl_clear() takes it in
+ * registry_remove() before the node is freed, so the node cannot go meanwhile.
+ * apply_route() never touches the registry. */
+int droid_node_set_route(const char *mix_port, const char *route)
 {
-	struct impl *this = NULL;
+	int res = -ENOENT;
 	unsigned i;
 
 	pthread_mutex_lock(&registry.lock);
 	for (i = 0; i < MAX_REG; i++) {
 		if (registry.e[i].node && spa_streq(registry.e[i].mix_port, mix_port)) {
-			this = registry.e[i].node;
+			res = apply_route(registry.e[i].node, route);
 			break;
 		}
 	}
 	pthread_mutex_unlock(&registry.lock);
-	return this;
-}
-
-int droid_node_set_route(const char *mix_port, const char *route)
-{
-	struct impl *this = node_by_mix_port(mix_port);
-
-	if (!this)
-		return -ENOENT;
-	return apply_route(this, route);
+	return res;
 }
 
 

@@ -1,7 +1,9 @@
 # Tenrai: WirePlumber with the droid monitor and the Sailfish module.
 [Unit]
 Description=WirePlumber (Tenrai)
-BindsTo=tenrai-pipewire.service
+# Wants, not BindsTo: when pipewire crashes, wireplumber must restart by itself
+# (Restart=always) and pull pipewire up again, not be stopped and left down.
+Wants=tenrai-pipewire.service
 After=tenrai-pipewire.service
 
 [Service]

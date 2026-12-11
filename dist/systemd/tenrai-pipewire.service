@@ -3,6 +3,9 @@
 Description=PipeWire (Tenrai)
 After=pre-user-session.target
 Requires=dbus.socket
+# A crash loop must not restart the HAL (and cut a call) every second.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 # As pulseaudio.service: the vendor namespace lets the HAL find libaudiohal.
@@ -14,4 +17,4 @@ ExecStartPre=/usr/bin/setprop ctl.start vendor.audio-hal-aidl
 ExecStartPre=/bin/sleep 1
 ExecStart=/usr/bin/pipewire
 Restart=always
-RestartSec=1
+RestartSec=3

@@ -6,13 +6,10 @@ F=/usr/share/tenrai/90-tenrai.conf
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 sc() { systemctl --user "$@"; }
 case $1 in
-pipewire)
+pipewire|pulseaudio)
 	sc stop pulseaudio.service tenrai-wireplumber.service tenrai-pipewire.service
-	mkdir -p "$D" && ln -sf "$F" "$D/90-tenrai.conf"
-	sc daemon-reload && sc start pulseaudio.service ;;
-pulseaudio)
-	sc stop pulseaudio.service tenrai-wireplumber.service tenrai-pipewire.service
-	rm -f "$D/90-tenrai.conf"; rmdir "$D" 2>/dev/null
+	if [ "$1" = pipewire ]; then mkdir -p "$D" && ln -sf "$F" "$D/90-tenrai.conf"
+	else rm -f "$D/90-tenrai.conf"; rmdir "$D" 2>/dev/null; fi
 	sc daemon-reload && sc start pulseaudio.service ;;
 "") ;;
 *) echo "usage: tenrai-switch [pipewire|pulseaudio]" >&2; exit 2 ;;
