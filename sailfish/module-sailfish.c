@@ -1372,9 +1372,20 @@ rule_property (struct rule *r, const gchar *def)
 
   if (!colon)
     return;
+  g_free (r->prop);
+  g_free (r->method);
+  g_free (r->arg);
   r->prop = g_strndup (def, at - def);
   r->method = g_strndup (at + 1, colon - at - 1);
   r->arg = g_strdup (colon + 1);
+}
+
+/* *p = a copy of v; the old value is freed (a key given twice). */
+static void
+set_str (gchar **p, const gchar *v)
+{
+  g_free (*p);
+  *p = g_strdup (v);
 }
 
 static void
@@ -1462,24 +1473,25 @@ load_xpolicy_file (WpSailfishPlugin *self, const gchar *path)
       g_hash_table_replace (self->vars, g_strdup (line), g_strdup (eq));
     else if (kind == SEC_DEVICE || kind == SEC_CARD)
       g_hash_table_replace (sec, g_strdup (line), g_strdup (eq));
+    /* A key given twice in a section: the last one wins, the first is freed. */
     else if (kind == SEC_GROUP && g_str_equal (line, "name"))
-      group = g_strdup (eq);
+      set_str (&group, eq);
     else if (kind == SEC_GROUP && g_str_equal (line, "flags") && group)
       g_hash_table_insert (self->flags, g_strdup (group), g_strdup (eq));
     else if (!r)
       continue;
     else if (g_str_equal (line, "exe"))
-      r->exe = g_strdup (eq);
+      set_str (&r->exe, eq);
     else if (g_str_equal (line, "sink"))
-      r->sink = g_strdup (eq);
+      set_str (&r->sink, eq);
     else if (g_str_equal (line, "group"))
-      r->group = g_strdup (eq);
+      set_str (&r->group, eq);
     else if (g_str_equal (line, "property"))
       rule_property (r, eq);
     else if (g_str_equal (line, "name")) {
-      r->prop = g_strdup ("media.name");
-      r->method = g_strdup ("equals");
-      r->arg = g_strdup (eq);
+      set_str (&r->prop, "media.name");
+      set_str (&r->method, "equals");
+      set_str (&r->arg, eq);
     } else if (g_str_equal (line, "client") || g_str_equal (line, "user")) {
       /* not used on Sailfish; never let such a rule match all */
       g_clear_pointer (&r->group, g_free);
