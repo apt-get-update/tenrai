@@ -65,6 +65,12 @@ droid_util_spa = custom_target('droid-util-spa.c',
   output : 'droid-util-spa.c',
   command : [find_program('tools/port-droid-util.py'), '@INPUT@', '@OUTPUT@'])
 
+# config-parser-xml.c with our fix (patches/: upstream has the bug too)
+config_parser_xml = custom_target('config-parser-xml.c',
+  input : [droid_src / 'common/config-parser-xml.c', 'patches/config-parser-xml-overread.patch'],
+  output : 'config-parser-xml.c',
+  command : [find_program('patch'), '-s', '-o', '@OUTPUT@', '@INPUT0@', '@INPUT1@'])
+
 # The part of common/ ported without PulseAudio
 droid_common = static_library('droid-common',
   [ droid_util_spa,
@@ -74,7 +80,7 @@ droid_common = static_library('droid-common',
     droid_src / 'common/sllist.c',
     droid_src / 'common/utils.c',
     droid_src / 'common/conversion.c',
-    droid_src / 'common/config-parser-xml.c',
+    config_parser_xml,
     droid_src / 'common/droid-config.c' ],
   include_directories : [compat_inc, droid_inc, android_inc],
   dependencies : [expat_dep])
@@ -133,7 +139,7 @@ droid_config_only = static_library('droid-config-only',
     droid_src / 'common/sllist.c',
     droid_src / 'common/utils.c',
     droid_src / 'common/conversion.c',
-    droid_src / 'common/config-parser-xml.c',
+    config_parser_xml,
     droid_src / 'common/droid-config.c' ],
   include_directories : [compat_inc, droid_inc, android_inc],
   dependencies : [expat_dep, libpulse_dep])

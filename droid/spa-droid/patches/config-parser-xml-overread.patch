@@ -1,0 +1,14 @@
+diff --git a/src/common/config-parser-xml.c b/src/common/config-parser-xml.c
+index 9f27cc2..686d97e 100644
+--- a/src/common/config-parser-xml.c
++++ b/src/common/config-parser-xml.c
+@@ -376,7 +376,8 @@ static char *xml_string_dup(const XML_Char *xml_str, int len)
+ 
+     if (len > 0) {
+         str = pa_xmalloc0(len + 1);
+-        snprintf(str, len + 1, "%" XML_FMT_STR, xml_str);
++        /* expat character data is not NUL-terminated: copy len characters. */
++        snprintf(str, len + 1, "%.*" XML_FMT_STR, len, xml_str);
+     } else
+         str = pa_sprintf_malloc("%" XML_FMT_STR, xml_str);
+ 
