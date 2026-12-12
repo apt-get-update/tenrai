@@ -16,11 +16,18 @@ package:
 
 phone: package
 
-# --force: the version stays the same between builds. Then: tenrai-switch pipewire.
+# PipeWire, WirePlumber and fdk-aac first, when PHONE lacks them or has older ones (pkcon finds
+# their libraries in the repos); then Tenrai, --force: its version stays the same between builds.
+DEPS = pipewire/RPMS/fdk-aac-free-[0-9]*.aarch64.rpm pipewire/RPMS/pipewire-[0-9]*.aarch64.rpm \
+	wireplumber/RPMS/wireplumber-[0-9]*.aarch64.rpm
 phone-install: package
 	@rpm=$$(ls -t RPMS/tenrai-*.aarch64.rpm | head -1) && [ -n "$$rpm" ] && \
-	scp "$$rpm" $(PHONE): && ssh -t $(PHONE) devel-su rpm -U --force "$${rpm##*/}" && \
-	ssh $(PHONE) rm "$${rpm##*/}" && echo "installed on $(PHONE): now tenrai-switch pipewire there"
+	files=$$(for f in $(DEPS) $$rpm; do printf ' %s' "$${f##*/}"; done) && \
+	scp -q $(DEPS) "$$rpm" $(PHONE): && \
+	new=$$(ssh $(PHONE) "for f in$$files; do case \$$f in tenrai-*) ;; *) rpm -U --test --nodeps \$$f >/dev/null 2>&1 && echo \$$f;; esac; done") && \
+	if [ -n "$$new" ]; then echo "also:" $$new; inst="pkcon -y install-local $$(echo $$new) &&"; else inst=; fi && \
+	ssh -t $(PHONE) devel-su sh -c "'$$inst rpm -U --force $${rpm##*/}'" && \
+	ssh $(PHONE) rm$$files && echo "installed on $(PHONE): now tenrai-switch pipewire there"
 
 check:
 	test/check.sh
