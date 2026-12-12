@@ -164,6 +164,8 @@ struct impl {
 	struct spa_io_clock *clock;
 	struct spa_io_position *position;
 	uint64_t next_time;
+	/* Written by the clock (timer_start, on_timeout), read by the capture
+	 * thread, which may run before timer_start: __atomic for both. */
 	uint64_t period_ns;
 	uint32_t quantum;
 	uint32_t quantum_limit;  /* the largest quantum the graph may ever run */
@@ -701,7 +703,8 @@ static void on_timeout(struct spa_source *source)
 	if (this->position && this->position->clock.target_duration &&
 	    this->position->clock.target_duration != this->quantum && this->rate) {
 		this->quantum = this->position->clock.target_duration;
-		this->period_ns = (uint64_t) this->quantum * SPA_NSEC_PER_SEC / this->rate;
+		__atomic_store_n(&this->period_ns,
+				(uint64_t) this->quantum * SPA_NSEC_PER_SEC / this->rate, __ATOMIC_RELAXED);
 		DIAG(this, "quantum changed by the graph: %u frames every %llu us",
 				this->quantum, (unsigned long long) (this->period_ns / 1000));
 	}
@@ -750,7 +753,8 @@ static int timer_start(struct impl *this)
 		this->quantum = 1024;
 	if (this->position && this->position->clock.target_duration)
 		this->quantum = this->position->clock.target_duration;
-	this->period_ns = (uint64_t) this->quantum * SPA_NSEC_PER_SEC / rate;
+	__atomic_store_n(&this->period_ns,
+			(uint64_t) this->quantum * SPA_NSEC_PER_SEC / rate, __ATOMIC_RELAXED);
 
 	spa_system_clock_gettime(this->data_system, CLOCK_MONOTONIC, &now);
 	this->next_time = SPA_TIMESPEC_TO_NSEC(&now) + this->period_ns;
@@ -903,6 +907,7 @@ static void *reader_thread(void *arg)
 
 	while (true) {
 		ssize_t r;
+		uint64_t wait_ns;
 		bool run;
 
 		pthread_mutex_lock(&this->lock);
@@ -922,8 +927,10 @@ static void *reader_thread(void *arg)
 						"capture stopped. The next start will "
 						"reopen it.");
 			}
-			/* Do not spin if the HAL fails immediately and permanently. */
-			usleep((useconds_t) (this->period_ns / 1000));
+			/* Do not spin if the HAL fails immediately and permanently.
+			 * The clock may not have set the period yet: 10 ms then. */
+			wait_ns = __atomic_load_n(&this->period_ns, __ATOMIC_RELAXED);
+			usleep((useconds_t) ((wait_ns ? wait_ns : 10 * SPA_NSEC_PER_MSEC) / 1000));
 			continue;
 		}
 		consecutive_errors = 0;
