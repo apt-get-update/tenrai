@@ -1046,8 +1046,11 @@ peer_destroy (gpointer data)
 static void
 peer_free (struct peer *p)
 {
-  g_dbus_connection_remove_filter (p->conn, p->filter);
-  g_object_unref (p->conn);
+  GDBusConnection *conn = p->conn;
+
+  /* May free p at once (peer_destroy). */
+  g_dbus_connection_remove_filter (conn, p->filter);
+  g_object_unref (conn);
 }
 
 static void
