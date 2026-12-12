@@ -16,3 +16,4 @@ pipewire|pulseaudio)
 esac
 [ -e "$D/90-tenrai.conf" ] && echo "sound server: PipeWire" || echo "sound server: PulseAudio"
 echo "pulseaudio.service: $(sc is-active pulseaudio.service)"
+if [ -n "$1" ]; then echo "Bluetooth headsets: reconnect them, they come back only on a new connection"; fi

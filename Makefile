@@ -27,7 +27,7 @@ phone-install: package
 	new=$$(ssh $(PHONE) "for f in$$files; do case \$$f in tenrai-*) ;; *) rpm -U --test --nodeps \$$f >/dev/null 2>&1 && echo \$$f;; esac; done") && \
 	if [ -n "$$new" ]; then echo "also:" $$new; inst="pkcon -y install-local $$(echo $$new) &&"; else inst=; fi && \
 	ssh -t $(PHONE) devel-su sh -c "'$$inst rpm -U --force $${rpm##*/}'" && \
-	ssh $(PHONE) rm$$files && echo "installed on $(PHONE): now tenrai-switch pipewire there"
+	ssh $(PHONE) rm$$files && echo "installed on $(PHONE): now tenrai-switch pipewire there; reconnect Bluetooth headsets"
 
 check:
 	test/check.sh
