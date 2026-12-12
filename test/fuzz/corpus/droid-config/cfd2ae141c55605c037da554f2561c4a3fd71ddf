@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 misc-de -->
+<!-- SPDX-License-Identifier: MIT deliberate because the real file leaves it out too and the card is
+  supposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Speaker</item>
+                <item>Earpiece</item>
+                <item>Built-In Mic</item>
+                <item>Built-In Back Mic</item>
+                <item>Voice Call In</item>
+            </attachedDevices>
+ t one. Bluetooth is
+  deliberate because the real file leaves it out too and the card is
+  supposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Speaker</item>
+                <item>Earpiece</item>
+                <item>Built-In Mic</item>
+                <item>Built-In Back Mic</item

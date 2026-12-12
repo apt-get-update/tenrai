@@ -1,0 +1,15 @@
+bta2dp
+btmono
+btmono-hfp  = bta1dp
+group    = btnotify
+
+[stcall
+valeu        = equals:outgoing
+set-property = module-name@equals:module-policy-enforcement, prope‰ty:"x-nemo.voicecall@constant:"active"
+
+[conteperty = media.name@equals:"system-event"
+group  yer
+
+[stream]œ
+name     = "Virtt #f source."
+group = intÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ*o=ou-6:-2000,5:--1200,7:-p = "15"

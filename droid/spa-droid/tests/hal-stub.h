@@ -63,3 +63,8 @@ struct hal_stub {
 
 extern struct hal_stub hal_stub;
 void hal_stub_reset(void);
+
+/* writes, reads and bytes_written change on the writer or reader thread: the
+ * stub counts them with __atomic, and a test reads them with this while the
+ * thread runs. */
+#define HAL_STUB_GET(field) __atomic_load_n(&hal_stub.field, __ATOMIC_RELAXED)

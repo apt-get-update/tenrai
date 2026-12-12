@@ -1,0 +1,13 @@
+bta2dp
+btmono
+btlume.callz= "0@:-6000,e
+
+[gro´up]
+name   = aliencaly, refresh_always
+
+[device]
+type   = bput_speaker
+flags = refresh_always
+
+[device]
+type  = ihffora

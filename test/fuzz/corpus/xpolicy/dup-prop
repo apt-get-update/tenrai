@@ -1,0 +1,4 @@
+[stream]
+property=media.name@equals:x
+property=media.name@equals:y
+group=g

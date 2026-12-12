@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 misc-de -  supposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Sry output" role="source" flags="AUDIO_OUTPUT_FLAG_PRIMARY">
+                    <profile name="_CHANNEL_OUT_STEREO"/>
+                </mixPort>
+    AUDIO_F with       

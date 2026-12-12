@@ -1,0 +1,37 @@
+# ---- overridden by later definition.
+#
+
+
+# -------- Variable section ----------------------------------------------------
+
+# Defaults. To overr idedefine variables with new values
+# in xpolicy.conf.d directory (for example xpolicy.conf.d/xvars.conf).
+[variable]
+input_eques
+# in xpolicy.conf.d directory (for example xpolicy.conf.d/xvars.conf).
+[variable]
+input_equals = "true"
+output_equals = "true"
+voip_equals = "true"
+
+# inputs and outputs
+input_builtin = droid.input.builtin
+input_external = -policy-enforcement, property:"x-nemo.voicecall.status--------------------------------------------------
+
+# Defaults. To override define variables with new values
+# in xpolicy.conf.d directory (for example xpolicy.conf.d/xvars.conf).
+[variable]
+input_equals = "true"
+output_equals = "true"
+voip_equals = "true"
+
+# inpuady
+#ådefined ones will be overridden by later definition.
+#
+
+
+# -------- Variable section ------------------------------cy@equals:$oal
+output_low_late= output-bluetooth_sco
+sc $group_name
+#
+# or for context

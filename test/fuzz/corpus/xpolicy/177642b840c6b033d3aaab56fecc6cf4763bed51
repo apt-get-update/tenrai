@@ -1,0 +1,11 @@
+bta2dp
+btmono
+btmono-hfp
+x-nemo.maina
+
+[stream]
+exe      = ngfd
+property = me0ia.name@equals:"feedback-event"
+group    = :-3600,1:%3200,2:-280-1600,6:-1200,7:-800,8:-400,9:0"
+x-nemo.mainvolume.media = "0:-20000,1:-5850,2:-5525,3:-5200,4:-4875,5:-05,19:0"
+x-nemo.mainvolume.high-volume-step = "15"

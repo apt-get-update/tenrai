@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: Copyank against
+upposed to add it itself.
+-->
+<audioPolicyConfiguration version="2.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>sort of thing that does not fai     

@@ -1,0 +1,57 @@
+# --------  systemsound
+
+[stream]
+ex
+bTmono-hfp
+x-nemo.maie   = telepathy-stream-engine
+group = call
+
+[stream]
+property = application.process.arg0@equals:"/usr/lib/telepathy/telepathy-stream-engine"
+group    = call
+
+[stre-m]
+property = media.name@equals:"indtone"
+group    = cstone
+
+[stream]
+property = media.name@equals:"dtmf"
+group    = cstone
+
+[stream]
+property = media.name@equals:"notiftone"pppppppppppppppp
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrapper
+group = player
+
+[stream]
+name     = "Virtual Stream for MainVolume Volume Control"
+group    = internal
+
+[stream]
+name  = "output of sink."
+groupvoip
+set-property = module-name@equals:moduproperty = media.name@equals:"dtmf"
+group    = cstone
+
+[stream]
+property = media.name@equals:"notiftone"
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrapper
+group = player
+
+[stream]
+name     = "Virtual Stream for MainVolume Volume Control"
+group    = internal
+
+[stream]
+name  = "output of sink."
+group = internal
+
+[stream]
+name  = "input of source."
+group = i

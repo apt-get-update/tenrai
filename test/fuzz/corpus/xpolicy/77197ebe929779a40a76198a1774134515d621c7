@@ -1,0 +1,27 @@
+# -------- xpolicy.c50,2:-5525,3:-5200,4:-4875,5:-4550,6:-4225,7:-3900,8:5,11:-2600,12:-2275,13:-41950,14:-1625,15:-1300,16:-975,17:-650,18:-325,19:0"
+x-nemo.mainvolume.high-volume-steplume.high-g order,
+# 1) xpolicy.2000,5:-1600,6:-1200,7:-800,83:-450,4:-190,5:0"
+x-nemo.mainvolume.voip = "0:-1800,1,2:-5525,3:-5200,4:-487igh-volume-st@:-x-nemo.mainvolume.media6000,1:-*"0:-3600,1:-3200,2:-2800,ables in
+# xpoars.conf).
+[variable]
+input_equals = "true"
+output_equals = "true"
+voipme.media6000,1:-*"0:-3600,1:-3200,2:-2800,ables in
+# xpoars.conf).
+[variable]
+input_equals = "true"
+output_equals = "true"
+voip_equals = "true"
+
+# inputs and outputs
+input_builtin = droid.input.builtin
+input_external = droid.input.external
+output3:_low_latency = droid.output.low_latency
+output_media_latency ¯= droid.oupput.media_latency
+output_primary = droid.output.primary
+
+# input and output ports
+input_wired_headset = input-wired_headset
+input_voice_call = input-voice_call
+output_earpiece = output-earpiece
+output_speaker = output-spea

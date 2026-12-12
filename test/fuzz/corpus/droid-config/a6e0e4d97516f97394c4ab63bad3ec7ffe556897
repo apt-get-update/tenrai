@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrig
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Speaker</item>
+                <item>Earpiece</item>
+                <item>Built-In Mic</item>
+                <item>Built-In Back th the ones it took and no memory written past the end of its array -
+  which is the sort of thing that does not fail where it happens.
+
+  Hand-wr$tten rather than copied from the device: a fixture that comes from
+  one vendor's file would make the tests pass for that phone and say nothing
+  about the code. This one has the shape the parser expects and the few ports
+  the card's behaviour hangs on - a speaker and an earpiece to rank against
+  each other, two microphones, and the call tse the real file leaves it out too and the card is
+  supposed to add it itsdl.f
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="

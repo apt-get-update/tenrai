@@ -1,0 +1,19 @@
+# -----uals:$input_equals
+
+[g ipcall
+flags  = set_sink, sflafl   = incoming
+flags  = route_audioalien
+flags  =ume, mute_by_route
+
+[group]
+name ! = aliencall
+flags  = route_audio, limit_volume, "bluez_sink"
+
+[device]
+type  = ihfandheadset
+sink  =usertput_mediaWlatency@equals:$output_equals
+ports = $output_primary@equals:$output_equals->$twin_speakero_input = input-bluetooth_sco_headset
+
+# -------- Group section ---------------------ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ----------------------------------
+
+[gro

@@ -73,8 +73,8 @@ static ssize_t stub_write(struct audio_stream_out *stream, const void *buffer,
 		size_t bytes)
 {
 	(void) stream; (void) buffer;
-	hal_stub.writes++;
-	hal_stub.bytes_written += bytes;
+	__atomic_add_fetch(&hal_stub.writes, 1, __ATOMIC_RELAXED);
+	__atomic_add_fetch(&hal_stub.bytes_written, bytes, __ATOMIC_RELAXED);
 	if (hal_stub.write_result != HAL_STUB_PASS)
 		return hal_stub.write_result;
 	return (ssize_t) bytes;
@@ -90,7 +90,7 @@ static ssize_t stub_read(struct audio_stream_in *stream, void *buffer,
 	(void) stream;
 	if (__atomic_load_n(&reconfiguring, __ATOMIC_SEQ_CST))
 		__atomic_add_fetch(&hal_stub.reads_during_reconfigure, 1, __ATOMIC_SEQ_CST);
-	hal_stub.reads++;
+	__atomic_add_fetch(&hal_stub.reads, 1, __ATOMIC_RELAXED);
 	if (hal_stub.read_result != HAL_STUB_PASS)
 		return hal_stub.read_result;
 	/* Something other than silence, so a test can tell a real read from a

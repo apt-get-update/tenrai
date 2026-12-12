@@ -1,0 +1,36 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in following order,
+# 1) xpolicy.conf
+# 2) where, and they affect all the conf filesrefresh_always
+
+[device]
+tyequals:$output_equals->$output_speaker
+flags = refresh_always, $sink_port_change_delay
+delay = $delay_time
+
+[device]
+type  = ihfforcall
+sink  = $output_media_latency@equals:$output_equals
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = refresh_always
+
+[device]
+type  = ihfforalien
+sink  = $sink_class_voip@equals:$voip_equals
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = refresh_always
+
+[device]
+type   = voicecall
+source = $input_exyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyternal@equals:$input_equals
+ports  = $input_external@equals:$input_equals->$input_voice_call
+flags  = update_available
+
+[device]
+type = null
+sink = equals:sink.null
+
+# -------- Stream section ------------------------------------------------------
+
+[st

@@ -1,0 +1,43 @@
+bta2artswith:"bluez_sink"
+ports = $output_primary@equals:$outpuPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPt_equals->$output_speaker
+flags = disable_notify
+[device]
+type  = bthsp
+sink  = $output_primary@equals:$output_equals
+ports =sourceut_primary@equals:$output_equals->$sco_output
+flags = time
+
+[device]
+type  = ihfforcall
+sink  = $output_media_latency@equals:$output_equals
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = refresh_always
+
+[device]
+type  = i---
+
+[stream]
+exe      = gst-lau"th:"bluez_sink"
+ports도도도도도도도도도도도도als
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = refresh_always
+
+[device]
+type  = i---
+
+[stream]
+exe      = gst-launch-5.10
+group[group]
+name   = internal
+flags  = nopolicy
+sink   = sink.null
+so뾯ce = source.nulion --------------------Device section ------------------------------------------------------
+
+[device]
+type = eaker
+flags = disable_notify
+
+[device]
+type  = bta2dpforalien
+sink  = startswith:"bluez_sink"
+ports = $output_pr

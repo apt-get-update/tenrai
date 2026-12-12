@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrigh is
+2 deliberately absent, because the real file leaves it out too and the card is
+  supposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+    ts>
+            <devicePorts>
+                <devicePort tagName="Speaker" role="sink" type="AUDIO_DEVICE_OUT_SPEAKER">
+         me=CM_16_BIT"
+                             samplingRates="48000" channelMasks="AUDIO_CHANNEL_IN_STEREO"/>
+                </devicePort>
+            </devicePorts>
+            <routes>
+                <route type="mix" sink="Speaker" sources="ffffffffffffffp_rx"/>
+                <route gs="AUDIO_OUTPUT_FLAG_PRIMARY">
+              annelMasks="AUDIO_CHANNEL_OU    < sink="Spare 15" sources="primamix" sink="Earpiece" sources="primary output,voip_rx</audioPolicyConfiguration>

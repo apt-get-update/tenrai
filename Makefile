@@ -2,13 +2,15 @@
 # PHONE: ssh host of the phone (default jolla).
 PHONE ?= jolla
 
-.PHONY: help package phone phone-install check check-baseline clean
+.PHONY: help package phone phone-install check check-baseline test test-baseline fuzz clean
 
 help:
 	@echo "make package         cross-build and pack RPMS/tenrai-*.aarch64.rpm (make phone: the same)"
 	@echo "make phone-install   copy it to PHONE and reinstall it (devel-su asks the password)"
-	@echo "make check           linters, analyzer, sanitizer tests on the PC; fails on a new finding"
-	@echo "make check-baseline  accept the current findings as known (test/check.baseline)"
+	@echo "make check           static, fast (shellcheck, luacheck, spa-json, tools); fails on a new finding"
+	@echo "make test            runs code on the PC: -fanalyzer, ASan/UBSan and TSan tests, fuzz corpus replay"
+	@echo "make fuzz            the two libFuzzer harnesses, 60 s each (new inputs: build/check/fuzz/)"
+	@echo "make check-baseline  accept the current findings as known (test/check.baseline; test-baseline: test/test.baseline)"
 	@echo "make clean           remove the build leftovers (the packages in RPMS/ stay)"
 
 package:
@@ -30,10 +32,19 @@ phone-install: package
 	ssh $(PHONE) rm$$files && echo "installed on $(PHONE): now tenrai-switch pipewire there; reconnect Bluetooth headsets"
 
 check:
-	test/check.sh
+	test/check.sh check
 
 check-baseline:
-	BASELINE=1 test/check.sh
+	BASELINE=1 test/check.sh check
+
+test:
+	test/check.sh test
+
+test-baseline:
+	BASELINE=1 test/check.sh test
+
+fuzz:
+	test/fuzz.sh run 60
 
 clean:
 	rm -rf build .rpm build-*.log

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightt (c) 2026 miarpiece tthat is notd it itself.
+-->
+<audioPolicyConfiguration version="2.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+  m>
+                <item>Built-In Mic</item>
+                <item>Built-In Back Mic</item>
+                <item>Voice Call In</item>
+            </attachedDevices>
+            <defaultOutputDevice>Speaker</defaultOutputDevice>
+            <mixPorts>
+                <mixPort name="primary output" role="source" flags="AUDIO_OUTPUT_FLAG_PRIMARY">
+    Rates="1_DEVICE_OUT_EARPIECE">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"                           samplingRates="4,,,,,,,,,,,,,,,,,VICE_OUT_SPEAKER">     samplingRates="5,тс,,,,,,,,,,,,,,,,,,="mix" sink="Spare 30" sources="primary ouAUDIO_CHANNEL_OUT_tput"tOutputDevice>
+Ю        />
+                <ro   <mixPorts>
+    ute

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: Copyrighout too and the card is
+  supposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Speaker</item>
+                <item>Earpiece</item>
+                <item>Built-In Mic</item>
+                <item>Built-In Back MiAUDIO_FORMdevice_16_BIT"
+           HANNEL_OUT_STEREO"/>
+                   <item>Voice Call In</item>
+  pens.
+
+ name="voip_ Hand-txwri"

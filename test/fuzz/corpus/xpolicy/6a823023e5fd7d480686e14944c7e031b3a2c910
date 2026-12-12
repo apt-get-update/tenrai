@@ -1,0 +1,36 @@
+# -------------ags  = route_audio
+
+[group]
+[co®ntext-rule]
+variable     = call
+value        = equals:active
+set-property = module-namep
+group   ------------------------------involumm.eediaquals:$input_equals
+ports = $input_ex[ternal@equals:$input_equals->$input_wired_headset
+
+[device]
+type  =ays, $sink_port_-
+#cork_stream
+sink   = $o----------------------------------/--
+
+[device]
+tyutput_speaker
+flag= refresh_always
+
+[device]
+type  = ihffmraincoming
+flags  = route_audio
+
+[group]
+[co®ntext-rule]
+variable     = call
+value        = equals:active
+set-property = module-namep
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbusbtnotify
+
+[stream]
+^xe      = ngfd
+property = media.name@equals:"battery-econtext

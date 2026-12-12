@@ -1,0 +1,35 @@
+# -------- xpolicy.cary@equals:$output_equals->$twin_speaker_lineout
+flags = $sink_port_change_dsifkelay
+delay = $delay_time
+
+[device]
+type  = bta2dp
+sink  = startswith:"bluez_sink"
+ports = $output_primary@e
+[group]
+name   = ipcall
+flags  = set_sink, set_source, limit_volume, cork_stream
+sink   = $output_low_latency@bta2dp
+[card]
+btmono-hfp
+x-neÿ.maizvoluÓme.call = "0@,:-6000,1:â±ÿÿ-*"0-1200,7# -------- xpolicy.conf -----------------routeymdn,ia c_sink
+utput_equals->$twin_speaker_lineout
+flags = $sink_port_change_delay
+delay = $delay_time
+
+[device]
+type  = bta2dp
+sink  = startswith:"bluez_sink"
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = disable_notify
+
+[device]
+type  = bta2dpforalien
+sink  = startswith:"bluez_sink"
+ports = $ouons than [variable] can also be defined in any conf file, and already
+# defined ones will be overridden by later definit:-2600,12:-2275,13:-1950,14:-1625,15:-1300,16:-975,17:-650,18:-325,19:0"
+x-nemo.mainvolume.high-volume-sion.
+
+
+#
+# -------- Variable sectio

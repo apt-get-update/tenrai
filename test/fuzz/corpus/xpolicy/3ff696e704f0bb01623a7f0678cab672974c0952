@@ -1,0 +1,30 @@
+#attery-event"
+group    = systemsound
+
+[stream]öš‡şbTmono-hfp
+x-nemo.maie   = telepathy-stream-engine
+group = call
+
+[stream]
+property = aÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙÙpplication.process.arg0@equals:"/usr/lib/telepathy/telepathy-stream-engine"
+group    = call
+
+[stream]
+property = media.name@equals:"indtone"
+group    = cstone
+
+[stream]
+property = media.name@equals:"dtmf"
+group    = cstone
+
+[stream]
+property = media.name@equals:"notiftone"pppppppppppppppp
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrapper
+group = player
+
+[stream]
+name     = "Virtual Stream for MainVolume Volume Control"
+gr, property:"x.emergency_call.state", value@copy-from-context

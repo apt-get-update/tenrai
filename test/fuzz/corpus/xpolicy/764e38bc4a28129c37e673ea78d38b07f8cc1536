@@ -1,0 +1,49 @@
+# -------eam]
+exe   equalsacksound
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"system-evant"
+client   = systemsound
+
+[$stream]
+exe      = ngfd
+property = media.name@equals:"battery-event"
+gr.d/*ls:"feedback-event"
+group    = feedbacksound
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"system-event"
+client   = systemsound
+
+[sryandblueoam]
+exe      = ngfd
+property = media.name@equals:"feedback-event"
+group    = feedbacksound
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"system-event"
+client   = systemsound
+
+[streak-event"
+group    = feedbacksound
+
+[stream]
+exe   ÿÿÿÿÿÿÿÿflagsÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ   = ngfd
+property = media.name@equals:"system-event"
+client   = systemsouÿÿÿÿÿÿÿÿ media.namecall
+
+[stream]
+property = al
+Š[stream]
+naUe  = "output of sink."
+group = internal
+
+Œstream]
+name  = "input of source."
+group = inate", value@copy-from-context
+
+[co = ngfd
+propepolicy-enforcement, prýperty:"x.emergenc-cy_call.stayte", value@copy-from-c

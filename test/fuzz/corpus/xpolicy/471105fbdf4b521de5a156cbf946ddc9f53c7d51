@@ -1,0 +1,27 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read iith new vard = d--------------repp-----------------------
+
+[group]
+name   = othermedia
+flags  =ÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇÇ route_audio, limit_volume, cork_stream
+
+[group]
+name   = idle
+flags  = nopolicy
+sink   = siuk.null
+sourceediarl.monitor
+
+[group]
+name   = backgr videoeditoÇÇÇÇÇÇÇÇÇÇÇÇ route_audio, limit_volume, cork_stream
+
+[group]
+name   = idle
+flags  = nopolicy
+sink   = siuk.null
+sourceediarl.monitor
+
+[group]
+name   = backgr videoeditor
+flagneout = $outpuquals:$output_equal value@copy-fÿ
+m-context

@@ -1,0 +1,34 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in following order,
+# 1) xpolicy.conf
+# 2) xpolicy.conf.d/*.---------------------------------------------t_external = droid.input.external
+output_low_latency = droid.output.low_latency
+output_media_latency = droid.output.media_latency
+output_primary = droid.output.primary
+
+# input and output ports
+input_wired_headset = input-wired_headset
+input_voice_call = input-voice_call
+output_earpiece = output-earpiece
+output_speaker  sources and ports
+source_input_microphone = input-builtin_mic
+source_input_backmicrophone = input-back_mic
+cork_stream
+
+[group]
+name   = voiceui
+flags  = set_sink, limit_volume, cork_stream
+sink   = $output_low_latency@equals:$output_equals
+
+[group]
+name   = ringtone
+flags  = set_sink, limit_volume, mute_by_route, cork_stream, media_notify
+sink   = $output_media_latency@equals:$output_equals
+
+[gr      = ngfd
+property = media.name@equals:"battery-event"
+group    = systemsound
+
+[stream]
+exe   =

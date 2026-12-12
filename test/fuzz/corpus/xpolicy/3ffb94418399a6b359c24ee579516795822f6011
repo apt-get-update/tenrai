@@ -1,0 +1,55 @@
+# -------- xpolicy.eam]
+exe      = ngfd
+property = media.name@equals:"battery-event"
+sink     = bta2dp
+group    =ÿÿò	otify
+
+[stream]
+property = application.process.arg0@equals:"/usr/bin/maliit-server"
+group    = feedbacksound
+
+[stream]
+property = event.id@equals:"phone-incce]
+type = null
+sink = equals:sink.null
+
+# -------- Stream section ------------------------------------------------------
+
+[stream]
+exe      = gst-launch-0.10
+group    = player
+
+[stream]
+exe      = gst-launch-1.0
+group    = player
+
+[stream]
+exe      = pacat
+group    = player
+
+# Ignore pulsesink probe from gstreamer pulsesink
+# when a2dp is active, rout
+
+[stream]
+exe   = telepathy = media.name@equals:"indtone"
+group    = cstone
+
+[stream]
+property = media.name@equals:"dtmf"
+group    = cstone
+
+[stream]
+property = media.name@equ°ëÿÿals:"notiftone"
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrapper
+group = player
+
+[stream]
+name     = "Virtual Stream for MainVolume Volume Control"
+group    = internal
+
+[stream]
+name  = "output of sink."
+grou

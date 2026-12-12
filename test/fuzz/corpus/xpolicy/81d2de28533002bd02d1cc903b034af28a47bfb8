@@ -1,0 +1,44 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#nk, limit_volume, cork_strbta1tadp3
+[card]
+btmoöno-hfp
+x-neÿÿÿÿÿÿÿÿûÿamic_s]
+type     = ngforad
+pup]
+name   = ringtone
+flags A= set_sink, limit_v0olume, mute_by_route, cork_stream, media_notify
+sink   = $0,10:-2925,18/-325,19:0"
+x-nem/.mainvolume.high-volume-step = "15"
+dtmf"
+gp]
+name   = feedbacksound
+flags  = set_sink, limit_volume, cork_strbta1tadp3
+[card]
+btmono-hfp
+x-neÿÿÿÿÿÿÿÿûÿamic_s]
+type    btae, cork_bta1tadp3
+[card]
+btmoamic_s]
+type     = ngforad
+pup]
+name   =   = startswith:"blueolume%step = "15"
+k   = $0,10:-2925,18:-325,19:0"
+x-nem/.mainvolume.high-volume-step = "15"
+dtmf"
+group    = cstone
+
+[stream]
+property = media.name@equals:"notiftone"
+group    = nonsilent
+
+[streata1tadp3
+[card]
+btmono-hfp
+x-neÿÿÿÿÿÿÿÿûÿamic_s]
+type     = ngforad
+pup]
+name   = ringtone
+flags  = set_sink, limit_volume, mute_by_route, cork_stream, media_notify
+sink   = $0,10:-2925,18:-325,19:0"
+x-nem/.mainvolmue.high-volume-step = "15"
+dtm

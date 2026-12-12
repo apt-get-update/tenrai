@@ -1,0 +1,6 @@
+# -------- xpolicy.k_stream
+
+[group]
+sink   = idle
+fla   = sink.nbepeadphone²
+sink  =t_equals2

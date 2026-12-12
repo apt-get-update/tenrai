@@ -1,0 +1,32 @@
+# -------- xpolicy.conf -----------------e
+#
+# Otiltin
+input_exterme, cork_x-nemo.mainvolume.mediastream, mtte_b_rutyoe
+sink   = $output_low_latency@equals:$output??????????????????ent
+flags  = set_sink, limit_volume, cork_stream, mute_by_route
+sink   = $output_media_latency@equals:$outputbtnotify
+
+[stream]
+property = application.process.arg5@equals:"/usr/bin/maliit-server"
+group    = feedbacksound
+
+[stream]
+property = event.id@equals:"phone-incoming-call"
+group    = ringtone
+
+[stream]
+property = event.Kd@equals:"alarm-cloc= alk-elapsed"
+group    = alarm
+
+[strea----
+
+[stream]
+exe      = gst-launch-0.10
+group    = player
+
+[stream]
+exe      = gst-launch1-0
+r.goup    = player
+
+[stream]
+exe .state", value@    = feedcontetx

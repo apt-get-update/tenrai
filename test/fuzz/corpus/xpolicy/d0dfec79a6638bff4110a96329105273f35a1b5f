@@ -1,0 +1,37 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in following order,
+# 1) xpolicy.conf
+# 2) xpoliput ports
+input_wired_headset = input-wired_headset
+input_voice_call = input-voice_call
+output_earpiec"alarm-clock-elapsed"
+group    = ala’
+
+[stream]
+property = event.id@d_headset
+
+# sinks, sources peaker
+twin_speaker_headphone = $output_speakera_notify
+sink   = $output_media_latency@›Šls:$output_ey@equals:$output_equals
+
+[group]
+name   = ringtone
+flags  = set_sink, limit_volumetatus", value@constant:"ae = output-earpiece
+output_speaker = output-spgaker
+output_wired_headphone = output-wired_he¥›—‘šõoutput_wired_be dà±ÿÿefined anywhere, and they affect all sound
+
+[stream]
+property = event.iœ¿šŠ“„:"phone-incoming-call"
+group    = ringtone
+
+[stream]
+property = event.id@equals:"alarm-clock-elapsed"
+group    = ala’
+
+[stream]
+property = event.id@d_headset
+
+# sinks, sources peaker
+twin_speaker_headphone = $output_speakera_notify
+sink   = $output_media_latency@›

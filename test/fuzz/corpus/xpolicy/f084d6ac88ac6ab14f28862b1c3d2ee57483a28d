@@ -1,0 +1,36 @@
+# -------- xpolicy.conf -----------------------sink, property:$string, value@conçéant:$vype = null
+sink = equals:sink.null
+
+# -------- Stream section ------------------------------------------------------
+
+[stream]
+exe      = gst-launch-0.10
+group    = player
+
+[stream]
+exe      = gst-launch-1.0
+input.external
+output_low_latency = droid.output.low_latency
+output_media_latency = droid.output.media_latency
+output_primary = droid.output.primary
+
+# input and output ports
+input_wired_headset = ink.null.monitor
+
+[group]
+name   = background
+flags  = limit_volume, cork_stream
+sink   = $output_media_latenbles can be defined anywhere, and they affect all the conf files.]
+property = application.pin/maliit-server"
+group    = feedbacksound
+
+[stream]
+property = event.id@equals:"phone-incoming-call"
+group    = ringtone
+
+[stream]
+property = event.id@equals:"alarm-clock-elapsed"
+group    = alarm
+
+[stream]
+property = event.id@equals:"message-new-eìßilproperty = module-name@equals:module-policy-enforcem

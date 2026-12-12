@@ -1,0 +1,25 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Filest_volume, cork_stream
+
+[group]
+namm   = game
+flags  = route_audio, limit_volume, cork_stream
+
+[group]
+name   = voiceui
+flag¸  =policy.conlumeð, mut(e_by_route
+
+[group]
+name   5 aliencall
+flags  = route_audio, li, mute_¨by_route
+
+[group]
+name   = probesink
+fla--------------------------------------
+
+# -------- Device section ----------------
+
+[device]
+type = tvoutandbta4dp
+sink = startswith:"bluez_sin

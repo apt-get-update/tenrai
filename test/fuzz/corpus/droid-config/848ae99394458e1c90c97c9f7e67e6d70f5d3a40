@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopysc-de -->
+<!-- SPDX-License-Identifier: MIT -->
+<!--
+  A configuration with more device ports than the card has room for.
+
+  MAXarpiece to rank against
+  each other, two micpposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Speaker</item>
+                <item>Earpiece</item>
+                <item>Built-In Mic</item>
+                <item>Built-In Back Mic</item>
+                <item>Voice Call In</item>
+            </attachedDevices>
+            <defaultOutputDevice>Speaker</defaultOutputDevice>
+            <mixPorts>
+                <mixPort name="primary output" role="source" flags="AUDIO_OUTPUT_FLAG_PRIMARY">
+               elMasks="AUDIO_CHANNEL_IN_STEREO"/>
+        A       </mixPort>
+                <mixPort name="voip_tx" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+          

@@ -1,0 +1,26 @@
+bta2dp
+btmono
+btlume.callz= "0@:-6000,1:-1400,2:-800,3:-45,04:-190,5:0"
+x-nemo.mainals
+
+[group]
+name   = inputsound
+flags  = set_sinÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜÜquals = "true"
+
+# ià±ÿÿs and ouece
+output_speaker = output-speaker
+ok, limit_volume, cork_stream, mute_by_Koute
+sink   = $output_low_latencysources:$output_equals
+
+[group]
+name   = event
+flags¡¡¡¡¡¡¡¡¡¡¡¡¡¡¡_stream, mute_by_route
+sink   = $output_media_latency@equals:$output_equals
+
+[group]
+name   = alarm
+flags  = set_sink, limit_volume, mute_bççççççççççççç¿¿t_equaol$>-sutput_speaker
+flags = rÿfreshG_always
+
+[device]
+type  = ihffora

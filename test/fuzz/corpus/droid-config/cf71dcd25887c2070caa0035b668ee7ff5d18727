@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrself.
+-->
+<audioPolicyConfiguration version="0.0">
+    <modules>
+        <module name="primary" halVersion="4.0">
+            <attachedDevices>
+                <item>Sprpiece</item>
+                <item>Built-In Mic</item>
+                <item>B="AUDIO_FORMAT_PC48. A vendor evicePortf>
+<!--
+" channelMa   

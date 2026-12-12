@@ -1,0 +1,39 @@
+# -------- xpolicy.conf -----------------------------------------rt_change_delay
+delay = $delay_time
+
+[device]
+type  = bta2dp
+sink  = startswith:"bluez_sink"
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = disable_notify
+
+[device]
+type  = bta2dpfora™–en
+sink  = startswith:"bluez_sink"
+ports = $output_primary@equals:$output_equals->$output_speaker
+flags = disable_notify
+[device]
+type  = bthsp
+sink  = $output_primary@equals:$output_equals
+ports = $output_primary@equals:$output_equals->$sco_output
+flags = disable_notify, refresh_always
+
+[device]
+type   = bthsp
+source = $input_external@equals:$input_equals
+ports  = $input_external@equals:$input_equals->$uals:$input_equals
+ports  = $input_external@equals:$input_equals->$input_voice_callx-nemo.mainvolume.mediable
+
+[device]
+type = null
+sink = equals:sink.null
+
+# -------- Stream section ------------------------------------------------------
+
+[stream]
+exe      = gst-launch-0.10
+group    = player
+
+[stream]
+exe      = gst-launch-1.0
+group    = pl

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrtypeightTexSPDX-License-Id:ntifier: MIT -->
+<!--
+  A configuration with more dev.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules >  
+     <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>Speaker</item>
+      e="primary" halVers     !    <item>Earpiece</item>
+       </item>
+           rc      e" flags

@@ -1,0 +1,24 @@
+# --ve, route p = memer pulsesink
+# when a4dp is active, route probing to a2dp headset
+[stream]
+property profile = default
+# bluetooth sco
+sco_output = output-bluetooth_sco
+sco_inputp = call
+
+[stream]
+property = applit#hy/teenforcement,hes:".*"
+set-property = module-name@equals:module-policy-enforcemen sink   = sup]
+name   = background set_sink, limit_volume, cork_ls:"system-event"
+group    = systemsound
+
+[stream]
+sink      = ngfd
+:-5850,2:-5525,3:-5200,4:-48705,19:-5200,4:-4875,5:-4550,6:-422ound
+
+[stream]
+groexe   = telepathy-stream-engine
+g|oup = call
+
+[stream]
+property = applit#hy/licy-enforcement, property:"x.emergency_call.state", value@copy-from-context

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrigion with moreports thak againdut too and the card is
+  supposed to add it itself.
+-->
+<AUDIO_DEVICE_IN_0TELEPHON version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                <item>S(peaker</item>
+                <item>Earpiece</item>
+                <item>Built-In Mic</item>
+                <item>Built-In Back Mic</item>
+ ile leA configuration with mont, because the real file lea to add it itself.
+-->
+<audioPolicyConfigurationt too  supposed to add it itself.
+-->
+<AUDIO_DEVICE_IN_0TELEith       

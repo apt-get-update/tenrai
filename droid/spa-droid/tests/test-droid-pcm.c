@@ -1762,9 +1762,9 @@ static void test_capture_ring(void)
 
 /* ----------------------------------------------------- writer and reader */
 
-static bool wrote_once(void) { return hal_stub.writes >= 1; }
-static bool wrote_three(void) { return hal_stub.writes >= 3; }
-static bool read_once(void) { return hal_stub.reads >= 1; }
+static bool wrote_once(void) { return HAL_STUB_GET(writes) >= 1; }
+static bool wrote_three(void) { return HAL_STUB_GET(writes) >= 3; }
+static bool read_once(void) { return HAL_STUB_GET(reads) >= 1; }
 
 static struct impl *failing_node;
 static bool gave_up(void) { return hal_failed_get(failing_node); }
@@ -1811,7 +1811,7 @@ static void test_writer_thread(void)
 	io.buffer_id = 0;
 	spa_node_process(&this->node);
 	check("what the graph delivered reaches the HAL", wait_until(wrote_once));
-	check_int("in one HAL period", 4096, (int64_t) hal_stub.bytes_written);
+	check_int("in one HAL period", 4096, (int64_t) HAL_STUB_GET(bytes_written));
 
 	check_int("pausing stops it", 0, pause_node(this));
 	check("and the thread is gone", !this->started);
@@ -2146,7 +2146,7 @@ static void test_capture_overrun_threaded(void)
 }
 
 static unsigned reads_seen;
-static bool reads_again(void) { return hal_stub.reads > reads_seen; }
+static bool reads_again(void) { return HAL_STUB_GET(reads) > reads_seen; }
 
 /* Upstream's reconfigure closes the HAL input stream and opens a new one, and
  * pa_droid_stream_read takes no lock. A call that ends while something is
@@ -2173,7 +2173,7 @@ static void test_audio_source_under_a_running_reader(void)
 	check_int("and nothing reads the stream while it is being replaced", 0,
 			hal_stub.reads_during_reconfigure);
 	check("the recording goes on afterwards", this->started);
-	reads_seen = hal_stub.reads;
+	reads_seen = HAL_STUB_GET(reads);
 	check("on the new stream", wait_until(reads_again));
 	pause_node(this);
 	free_node(this);

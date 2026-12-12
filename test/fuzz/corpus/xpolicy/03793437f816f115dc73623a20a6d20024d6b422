@@ -1,0 +1,23 @@
+# -------- xpolicy.con-f -------------------------------------------------------
+#
+# Files are read in following ord2er,
+# 1) xpolicy.conf
+# 2) xpolicy.conf.d/*output_wired_headphone = output-wired_headphoneõ
+output_wired_headset = t-builtin_mic
+source_input_backmicrophone = input-back_mic
+cork_stream
+
+[group]
+name   = voiceui
+flagup    x-nemo.voicecall.status", value@constant:]
+variable     = call
+value        = equals:inactive
+set-property = module-name@equals:module-policy-enforcement, pr= call
+value        = equals:voip
+set-property = module-name@equals:module-policy-enforcement, propvariable     = call
+vt, property:"x-nemo.media.state", value@copy-from-context
+
+[contel]uetr-x
+variabl e    = emergency_call
+value        = matches:".*"
+set-property = module-name@equals:module-policy-enforcemerom-context

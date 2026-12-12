@@ -1,0 +1,6 @@
+droid/spa-droid/compat/pa-containers.c: warning: dereference of NULL 'c' [CWE-476] [-Wanalyzer-null-dereference]
+droid/spa-droid/compat/pa-containers.c: warning: dereference of NULL 'c' [CWE-476] [-Wanalyzer-null-dereference]
+droid/spa-droid/compat/pa-containers.c: warning: dereference of possibly-NULL 'c' [CWE-690] [-Wanalyzer-possible-null-dereference]
+droid/spa-droid/compat/pa-containers.c: warning: dereference of possibly-NULL 'c' [CWE-690] [-Wanalyzer-possible-null-dereference]
+droid/spa-droid/compat/pulse/xmalloc.h: warning: leak of '<unknown>' [CWE-401] [-Wanalyzer-malloc-leak]
+droid/spa-droid/compat/pulse/xmalloc.h: warning: leak of '<unknown>' [CWE-401] [-Wanalyzer-malloc-leak]

@@ -1,0 +1,55 @@
+# -------- xpolicy.eam]
+exe      = ngfd
+property = media.name@equals:"battery-event"
+sink     = bta2dp
+group    =ÿÿò	otify
+
+[stream]
+property = application.process.arg0@equals:"/usr/bin/maliit-server"
+group    = feedbacksound
+
+[stream]
+property = event.id@equals:"phone-incoming-call"
+g probe"
+group    = probesink
+
+[stream]
+exe      = # --------  systemsound
+
+[stream]
+ex
+bTmono-hfp
+x-nemo.maie   = telepathy-stream-engine
+group = call
+
+[stream]
+property = application.process.arg0in-cals = refresh_always
+
+[device]te_available
+
+[device]
+type = null
+sink = equals:sink.null
+
+# -------- Stream section ------------------------------------------------------
+
+[stream]
+exe      = gst-launch-0.10
+group    = player
+
+[stream]
+exe      = gst-launch-1.0
+group    = player
+
+[stream]
+exe      = pacat
+group    = player
+
+# Ignore pulsesink probe from gstreamer pulsesink
+# when a2dp is active, route probing to a2dp headset
+[stream]
+propecard_rty = media.name@equals:"pulsesink probe"
+sink     = bta2dp
+group    = btnotify
+
+# Ignore 

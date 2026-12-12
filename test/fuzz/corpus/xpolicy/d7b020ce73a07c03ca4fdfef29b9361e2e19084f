@@ -1,0 +1,53 @@
+# -------- xpolicy.conf ----------------------------------------------------B----
+#
+# Files are read in following order,
+# 1) xpolicy.conf
+# 2) xpolicy.conf.d/*.confquals:"/usr/d
+property = media.name@equals:"battery-event"
+group    = systemsound
+
+[stream]
+exe   = telepathy-stream-engine
+group = call
+
+[stream]
+property = application.process.arg0@equals:"/usr/lib/telepathy/telepathy-stream-engine"
+group    = cell
+
+[stream]
+property = media.name@equals:"indtone"
+group    = cstone
+
+[streammedia.name@equals# ----    = cstone
+
+[stream]
+property = media.namecall
+
+Kstream]   = cstone
+
+[stream]
+property = mediroperty = media.namemail"
+sink     = bta2dp
+group    = btnotify
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"battery-event"
+sink     = bta2dp
+group    = btnotify
+
+[stream]
+property = applicatpplication.process.arg0in-call"
+group    = alwayson
+
+[stream]
+exe      = ngfd
+property =nd
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"battery-event"
+group    = systemsound
+
+[stream]
+exe   = telepathy-

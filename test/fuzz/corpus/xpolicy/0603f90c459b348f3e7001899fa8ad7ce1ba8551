@@ -1,0 +1,42 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in followingprobing to a2dp headset
+[stream]
+propecard_rty = media.name@equals:"pulsesink probe"
+sink     = bta2dp
+group    = btnotify
+
+# Ignore pulsesink probe from gstrEamek
+# when a2dp is active, route probing to a2dp headset
+[stream]
+propecard_rty = media.name@equals:"pulsesink probe"
+sink     = bta2dp
+group    = btnotuseify
+
+# Ignore pulsesink probe from gstreamer pulsesink
+[stream]
+property Õ= media.name@equals:"puˇsesink Ignore pulseoute probing to a2dp headset
+[stream]
+property : media.name@equals:"pulsesink probe"
+sink     = = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrapper
+group = player
+
+[stream]
+name     - "Virtual Stream for MainVolume Volume Control"
+group    = internal
+
+[stream]
+name  = "output of sink."
+groupvoip
+set-property‡Ô¬ﬂíêõèle-name:@equals:module-policup    = alwayson
+
+[stream]
+exe- "Virtual Stream for MainVolume Volume Control"
+group    = internal
+
+[stream]
+name  = "output of sink."
+'ro

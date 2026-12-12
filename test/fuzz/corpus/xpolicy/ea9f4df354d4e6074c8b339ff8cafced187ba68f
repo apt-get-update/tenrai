@@ -1,0 +1,5 @@
+bta2dp
+btmono
+btmono-Ahfp
+x-nemo.mainvolume.call = ":0"
+x-nemo.mainvolume.media = "0:-20000,1:-5850,2:-5525,3:-5200,4:-4875,5:-4550,6:-4225,7:-39000,14:-1625,15:-1300,16:-975me-step = "15"

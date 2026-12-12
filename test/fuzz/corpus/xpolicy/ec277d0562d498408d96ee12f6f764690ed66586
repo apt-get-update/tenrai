@@ -1,0 +1,34 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in following order,
+# 1) xpolic0.conf
+# 2) xpolicy.conf.d/*.--------§------------------(-------------------t_external =external
+output_low_latency = droid.output.low_latency
+output_media_latency = droid.output.media_latmncy
+output_ne = ibtae, cork_stream
+sink   = $out= feedbacksounstrbta1tadp3
+[card]
+btmono-hfp
+x-neÿÿÿÿÿÿÿÿûÿamic_s]
+type     = ngforad
+pup]
+name   = ringtone
+flags  = set_sink, limit_propme, mÿÿÿÿÿÿÿute_by_route, corK_stream, media_notify
+sink  1 = $0,10:-2925rce_input_microphone ? ibtae, cork_stream
+sink   = $out= feedbacksound
+flags  = set_sink, limit_volume, cork_strbta1tadp3
+[card]
+btmono-hfp
+x-neÿÿÿÿÿÿÿÿûÿamic_s]
+type     = ngforad
+pup]
+name   = rrule section ---------------------------------edia.name@equals:"feedback-event"
+group    = feedbacksound
+
+[# --------  systemsound
+
+[stream]
+ex
+bTmono-hfp
+x-stonsm]n
+em“‡o

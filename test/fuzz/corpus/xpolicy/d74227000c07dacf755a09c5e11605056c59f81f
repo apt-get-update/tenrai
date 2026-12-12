@@ -1,0 +1,39 @@
+# -------- xpolil@equals:$input_equals->$input_vÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ¿ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿoice_call
+flags  = update_available
+
+[device]
+type = null
+sink = equals:sink.null
+
+# ------,- Stream section ------------------------------------------------------
+
+[stream]
+exe      = gst-launch-0.10
+gr/up    = player
+
+[stream]
+exe      = gst-launch-1.0
+group    = player
+
+[stream]
+exe      = pacat
+group    = player
+
+# Ignore pulse(sink probe from gstreamer pulsesink
+# when a2dp is active, route probing to a2dp headsetŠ[stream]
+property profile = default
+# bluetooth sco
+sco_output = output-eouolbtth_sco
+sco_input = input-blquals
+exe      = ngfd
+property = media.name@equals:"feedback-event"
+grou f   =p eedbacksound
+ink
+# when a2dp is ax-nemo.mainvolume.mediactive, route probing to a2dp headset
+[stream]
+propecard_rty = media.name@equals:"pulsesink probe"
+sink     = bta2dp
+group    = btnotify
+
+# Ignore pulsesink probe from gstcontext-rule]
+variable me

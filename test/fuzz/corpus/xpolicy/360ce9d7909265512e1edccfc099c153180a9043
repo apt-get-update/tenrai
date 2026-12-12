@@ -1,0 +1,18 @@
+# -------- xpolicy.conf -------------------------------------------ссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссссс all the conf files. Variables
+# are updated if same variable is defined later on (for example variables in
+# xpolicy.conf.d/xvars.conf are applied most likelariables can be used to replace any string configuration value
+# (NOT match types, etc.). For example following stream destream]
+# property = $property_name@equals:$property_value
+# group    = $group_name
+#
+# or for context definition following property action is valid:
+# set-property = sink-name@elicy.conf.d/xvars.conf).
+[varit.builtin
+input_externaariables in
+# xpolicy.conf.d/xvars.conf are applied most likely latest and are the active
+# ones). Variables can be used to replace any string configuration value
+# (NOT match types, etc.). For example following stream destream]
+# property = $property_name@equals:$property_value
+# group    = $group_name
+#
+# or for context definition following pro

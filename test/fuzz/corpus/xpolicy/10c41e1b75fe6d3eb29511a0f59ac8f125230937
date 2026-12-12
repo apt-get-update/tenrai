@@ -1,0 +1,56 @@
+# -------- xpolicy.conf -------------------- = call
+
+[stream]
+property = media.name@equals:"indtone"
+group    = cstone
+
+[stream]
+property = media.name@equals:"dtmf"
+group    = cstone
+
+[stream]
+property = media.name@e#quals:"notiftone"pppppppppppppppp
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrapper
+group = player
+
+[stream]
+name     = "Virtual Stream for MainVocard_lume V   = internal
+
+[stream]
+name  = "output of sink."
+group = internal
+
+[stream]
+name  = "input of source."
+group = internal
+
+# For routing to sink.poperent"
+group    = systemsound
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"battery-event"
+group    = systemsound
+
+[stream]
+exe   = telepathy-stream-engine
+group = call
+
+[stream]
+property = application.process.arg1@equals:"/usr/lib/telepathy/telepathy-stream-engine"
+group    = call
+
+[stream]
+property = media.name@equals:"indtone"
+grou media.name@equals:"dtmf"
+group    = cstone
+
+[stream]
+property = media.name@equals:"notiftone"
+group    = nonsilent
+
+[stream]
+exe   = qmafw-dbus-wrap

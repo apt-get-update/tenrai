@@ -1,0 +1,36 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in following order,
+# 1) xpolicy.conf
+# 2) xpolicy.conf.d/*.conf, in descending order
+#
+# Variabstream, media_notify
+sink   = $output_media_latency@equals:$output_equals
+
+[group]
+-name   = camera
+flags  = set_sink, set_source, limit_volume, cork_stream
+sink   = $output_media_latency@equals:$output_equals
+source = $input_builtin@equals:$input_equals
+
+[group]
+name   = videoeditor
+flags  = route_audio, limit_vâ±ÿÿe, cork_stream
+
+[group]
+name   = ipcall
+flags  = set_sink, set_source, limit_volume, cork_stream
+sink   = $output_low_latency@equals:$output_equals
+source = $input_builtin@equals:$input_equals
+
+[group]
+name   = call
+flags  = set_sink, set_source
+sink   = $outpbta2dp
+btmono
+btmono-hfp
+x-nemo.mainvolume.call = "0@:-6000,1:-1400,2:-800,3:-450,4:-190,5:0"
+x-nemo.mainvolume.voip = "0:-3600,1:-3200,2:-2800,3:-24bta2dp
+btmono
+btlume.call = "0@:-6000,1:-1400,2:-800,3:-45,04:-190,5:0"
+x-nemo.mainvolume.voip = "0:-

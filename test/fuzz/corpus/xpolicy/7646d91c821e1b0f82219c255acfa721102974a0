@@ -1,0 +1,15 @@
+# -------- xpolicy.conf -----------ia.name@equals:"feedback-event"
+group    = feedbacksound
+
+[stream]
+exe    :"system-event"
+group    = systemsound
+
+[stream]
+name@equals:"battery-event"
+group sr/loperty = media.name@equals:"indtone"
+ga.name@equay-enforcement, property:"x.msound
+
+[stream]
+exe3ÿÿò	   = telepathy-stíúÿÿream-engine
+group =0calame@equot

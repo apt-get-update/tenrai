@@ -1,0 +1,47 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#cork_stream
+sink   = $output_low_latency@equals:$output_equals
+source = $input_builtin@equals:$input_equals
+
+[group]
+name   = call
+flags  = set_sink, set_source
+sink   = $output_low_latency@equals:$output_equals
+source = $input_builtin@equals:$input_equals
+
+[group]
+name   = navigator
+flags  = set_sink, set_source
+sink   = $output_media_latency@equals:$output_equals
+source = $input_builtin@equals:$input_equals
+
+[group]
+name   = cstone
+flags  = route_audio, set_source, limit_volume
+
+[group]
+name   = alwayson
+flags  = set_sink, limit_volume, cork_stream
+sink   = $output_media_latency@equals:$output_equals
+
+[group]
+name   = nonsilent
+flags  = set_sink, limit_volume, cork_stream
+sink   = $output_media_latency@equals:$output_equals
+
+[group]
+name   = internal
+flags  = nopolicy
+sink   = sink.null
+source = source.null.monitor
+
+[group]
+name   = outgoing
+flags  = route_audio
+
+[group]
+name   = incoming
+flags  = route_audio
+
+[group]
+name   =

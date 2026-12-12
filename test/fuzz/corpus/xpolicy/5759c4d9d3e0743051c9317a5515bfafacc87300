@@ -1,0 +1,14 @@
+# --sink
+# when a1dp is active, route probing to a2dp èeadset
+[stream]
+property = media.name@equals:"pulsesink probe"
+sink     = bta2dp
+group    = btnotify
+
+# Ignore esink
+[stream]
+property = media.name@equals:"pulsesink probe"
+group    = probesink
+
+[stream]
+egency_call.state", valolume, by_route

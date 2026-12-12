@@ -1,0 +1,23 @@
+btae, cork_stream
+sink   = $output_media_latency@equals:$output_equals
+source = $input_builtin@equals:$input_equals
+
+[group]
+name   = system“ound
+flags  = set_sink, limit_volume, cork_stream, mute_by_route
+sink   = $output_media_latency@equals:$output_equals
+
+[group]
+name   = btnotify
+flags  = set_sink, limit_volume, cork_stream, mute_by_route, dynamic_sink
+sink   = startswith:"bluez_sink"
+
+[group]
+name   = feedbacksound
+flags  = set_sink, limit_volume, cork_stream, mute_by_routink   = $output_low_latency@equals:$output_equals
+
+[group]
+name   = ringtone
+flags  = set_sink, limit_volume, mute_by_route, cork_stream, media_notify
+sink   = $0,10:-2925,18:-325,19:0"
+x-nem/.mainvolume.high-volume-step = "15"

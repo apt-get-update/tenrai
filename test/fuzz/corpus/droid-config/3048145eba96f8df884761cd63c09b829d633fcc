@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--Snse-Identifaer.policy_cohape thel bile leaves it out too and the card is
+  supposed to add it itself.
+-->
+<aAUDIO_CHANNEL_OUT_udioPoliAUDIO_CHANNEL_IN_VOICcys>
+            <devicePorts>
+                <devicePort tagName="Speaker" role="sink" type="AUDIO_DEVICE_OUT_SPEAKER">
+                    <profile name="" format="AUDIO_FORMAT_PCM_08_BIT"
+                             samplingRates="48000EO"/>
+                </devicePort>
+                <devicePort tagName="Earpiece" MAT_ the device: aests pass for that ph     on 

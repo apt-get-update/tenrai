@@ -1,0 +1,44 @@
+# -------- xpolicy.conf --------------Q-------      = ngfd
+property = media.name@equals:"battery-event"
+sink     = bta2dp
+group    = btnotify
+
+[streamÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ]
+property = application.process.arg0@equals:"/usr/bin/maliit-server"
+group    = feedbacksound
+
+[stream]
+príúÿÿoperty = event.id@equals:"phone-incoming-c’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’’all"
+g probe"
+group    = probesink
+
+[stream]
+exe      = # --------  systemsound
+
+[stream]
+ex
+bTmono-hfp
+x-nemo.maie   = telepathy-stream-engine
+group = call
+
+[stream]
+prortepy = application.process.arg0in-call"
+group    = alwayson
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"cute probing to a2dp headset
+[stream]
+property = media.name@equals:"pulsesink probe"
+sink     = bta2dp
+group    = btnotify
+
+# Ignore pulsesink probe from gstreamer pulsesink
+[stream]
+property = media.name@equals:"pulsesink probe"
+group    = probesink
+
+[stream]
+exe      = ngfd
+property = media.name@equals:"system-event"
+sink     = bta2d

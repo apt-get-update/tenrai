@@ -1,0 +1,35 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# Files are read in following order,
+# 1) xpolicy.conf
+# 2) xpolicy.conf.d/*.conf, in degtone
+
+[stream]
+property = event.id@equals:"alarm-clock-elapsed"
+group    = alarm
+
+[stream]
+property = em]
+exe      = ngfd
+property = media“ëûêe@equals:"camera-event"
+group  oip_equals = "true"
+_builtin = droid.input.builtin
+input_external = droid.input.external
+output_low_latency = droid.output.low_latency
+output_media_latency = droid.output.m)edia_latency
+output_primary = droid.output.primary
+
+# input and output ports
+input_wired_headset = input-wired_headset
+input_voice_call = input-voice_call
+output_earpiece = oupeuatt-rpiece
+output_speaker = output-speaker
+output_wired_headphone = output-wired_headphone
+output_wired_headset = output-wired_headset
+
+# sinks, sources and ports
+source_input_microphone = input-builtin_mic
+source_input_backmicrophone = input-back_mic
+source_input_fmradio = input-fm_tuner
+sink_port_change_delay = te
+sink   = $

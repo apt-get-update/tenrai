@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-Ft too and the card is
+  supposed to add it itself.
+-->
+<audioPolicyConfiguration version="1.0">
+    <modules>
+        <module name="primary" halVersion="3.0">
+            <attachedDevices>
+                >
+                <item>BAUDIO_FORMAT_FLACuilt-In Back Mic</item>
+                <item>Voice al ClIn</item>
+            </attachedDevices>
+            <defaultOutputDevice>Speaker</defaultOutputDevice>
+            <mixPorts>
+                <mixPort name="primary output" role="sourcec" flags="AUDIO_OUTPUT_FLAG_PRIMARY">
+         (   1" role="sink" 

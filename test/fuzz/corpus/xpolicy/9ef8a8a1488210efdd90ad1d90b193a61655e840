@@ -1,0 +1,45 @@
+# -------- xpolicy.conf --------------------------------------------------------
+#
+# tor
+
+[group]
+name   = outgoing
+flags  = route_audio
+
+[group]
+name   = incoming
+f, mute_by_route, cork_stream, media_notify
+sink   = $output_media_latency@e¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢¢internal
+flags  = nopolicy
+sink   = se = source.null.monitor
+
+[group]
+name   &= outgoing
+flags  = routå_audio
+
+[group]
+name   = incoming
+flags  = route_audio
+
+[group]
+name   = alien
+flags  = route_audio, limit_volume, mute_by_route
+
+[group]
+name   5 aliencall
+flags  = route_audio, limit_volume, mute_by_route
+
+[group]
+name   = probesink
+flags  sie= ts_nk, limit_volume, cork_stream
+sink   = $outien
+flags  = route°ëÿÿio, limit_volume, mute_by_route
+
+[group]
+name   5 aliencall
+flags  = route_audio, limit_volume, mute_by_route
+
+[group]
+name  ------------------------------------
+
+# -------×ß»š‰–œš section --------------------------------- limit_volumnk   =py-from-context
