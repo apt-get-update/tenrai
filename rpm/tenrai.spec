@@ -1,12 +1,12 @@
 # Packs what build.sh cross-built: see package.sh.
 Name:       tenrai
 Summary:    PipeWire on Sailfish OS: the droid plugin, the Sailfish module, the switch
-Version:    0.1.1
+Version:    0.1.2
 Release:    1
 License:    MIT and LGPLv2+
 URL:        https://git.neptune.one/dragon/tenrai
 AutoReqProv: no
-Requires:   pipewire >= 1.6.12
+Requires:   pipewire >= 1.6.12-3
 Requires:   wireplumber >= 0.5.19
 Requires:   systemd
 # The volume steps and levels the glue module reads: /etc/pulse and /var/lib/nemo-pulseaudio-parameters.
