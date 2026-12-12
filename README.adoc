@@ -1,5 +1,7 @@
 = 天籟 Tenrai
 
+image:docs/tests.svg[Tests] image:docs/lint.svg[Lint]
+
 PipeWire on Sailfish OS, for the Jolla Phone 2026 (JP2601).
 
 WARNING: Tenrai changes the audio of the whole phone and is highly experimental. It is optional: Ryūgin and Fuyō play the same without it.

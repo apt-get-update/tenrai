@@ -151,6 +151,15 @@ new=$(comm -13 "$K" "$F")
 gone=$(comm -23 "$K" "$F")
 echo "findings: $(wc -l < "$F") ($F), known: $(wc -l < "$K")"
 [ -n "$gone" ] && printf 'fixed (make %s-baseline to drop them):\n%s\n' "$M" "$gone"
-[ -z "$new" ] && { echo "$M: no new findings"; exit 0; }
+if [ -z "$new" ]; then
+	echo "$M: no new findings"
+	# The README's badges: check = the linters, test = analyzer, sanitizers and fuzz.
+	n=$(wc -l < "$F")
+	if [ "$n" -eq 0 ]; then v=clean; else v="pass, $n known"; fi
+	[ "$M" = check ] && l=lint || l=tests
+	mkdir -p docs
+	test/badge.sh "$l" "$v" > "docs/$l.svg"
+	exit 0
+fi
 printf 'NEW:\n%s\n' "$new"
 exit 1
