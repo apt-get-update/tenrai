@@ -1,8 +1,8 @@
 # Packs what build.sh cross-built: see package.sh.
 Name:       tenrai
 Summary:    PipeWire on Sailfish OS: the droid plugin, the Sailfish module, the switch
-Version:    0.1
-Release:    2
+Version:    0.1.1
+Release:    1
 License:    MIT and LGPLv2+
 URL:        https://git.neptune.one/dragon/tenrai
 AutoReqProv: no
