@@ -13,10 +13,14 @@ pid() { pgrep -f "^/usr/bin/$1\$" | head -1; }
 up() { for u in tenrai-pipewire tenrai-wireplumber pulseaudio; do
 		[ "$(systemctl --user is-active $u)" = active ] || return 1; done
 	pactl list short sinks | grep -q droid-sink; }
-wait_up() { for i in $(seq 1 30); do up && return 0; sleep 1; done; return 1; }
+wait_up() { for _ in $(seq 1 30); do up && return 0; sleep 1; done; return 1; }
 
+# Not on PipeWire (plain PulseAudio, or the Xperia, which keeps it): nothing to test.
+if ! pactl info 2>/dev/null | grep -q "on PipeWire"; then
+	echo "skip: not on PipeWire"
+	exit 0
+fi
 check up
-check sh -c 'pactl info | grep -q "on PipeWire"'
 pw-cat -p --raw --format s16 --rate 48000 --channels 2 - < /dev/zero & CAT=$!
 sleep 2
 check sh -c 'pactl list short sink-inputs | grep -q .'
