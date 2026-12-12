@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tenrai test: PulseAudio off, PipeWire + WirePlumber play (speaker, mic or bt), PulseAudio on.
-cd "$HOME/tenrai-dl"
+cd "$HOME/tenrai-dl" || exit 1
 MODE=$1
 [ "$MODE" = bt ] && { WP_PROFILE=tenrai-bt; WATCHDOG=${WATCHDOG:-120}; }
 [ "$MODE" = unplug ] && { WP_PROFILE=tenrai-usb; WATCHDOG=${WATCHDOG:-60}; }
@@ -53,7 +53,7 @@ sleep 2.5
 if [ "$1" = bt ]; then
 	# The A2DP link moves to PipeWire; then PipeWire sets the volume and we read it back from bluez.
 	bt_reconnect
-	for i in 1 2 3 4 5 6 7 8 9 10; do BT=$(wpctl status | sed -n '/Sinks:/,/Sources:/p' | sed -n 's/^[ │*]*\([0-9]*\)\. .*Q\.1513.*/\1/p' | head -1); [ -n "$BT" ] && break; sleep 1; done
+	for _ in 1 2 3 4 5 6 7 8 9 10; do BT=$(wpctl status | sed -n '/Sinks:/,/Sources:/p' | sed -n 's/^[ │*]*\([0-9]*\)\. .*Q\.1513.*/\1/p' | head -1); [ -n "$BT" ] && break; sleep 1; done
 	echo "bluetooth sink: ${BT:-none}"; wpctl status | sed -n '/Sinks:/,/Sources:/p'
 	pw-cat -p --volume 0.5 song.flac & CAT=$!
 	sleep 4; pw-link -l | grep -A1 bluez
@@ -64,7 +64,7 @@ if [ "$1" = bt ]; then
 	# The cue: the music drops to quiet; then the volume buttons for 24 s.
 	wpctl set-volume "$BT" 0.2
 	echo "now: the volume buttons on the headphones (24 s)"
-	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 2; echo "PipeWire $(wpctl get-volume "$BT") | bluez $(bt_volume)"; done
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 2; echo "PipeWire $(wpctl get-volume "$BT") | bluez $(bt_volume)"; done
 	kill $CAT; sleep 1
 elif [ "$1" = keys ]; then
 	# The volume bar: lipstick finds the module as it found PulseAudio. Step 4 first (quiet).
@@ -75,7 +75,7 @@ elif [ "$1" = keys ]; then
 	echo "step $(step) of $(dbus-send --peer=$A --print-reply $P.Get string:com.Meego.MainVolume2 string:StepCount | sed -n 's/.*uint32 //p') -> $(wpctl get-volume @DEFAULT_AUDIO_SINK@)"
 	pw-cat -p song.flac & CAT=$!
 	echo "now: the volume keys on the phone (30 s)"
-	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 2; echo "step $(step) | $(wpctl get-volume @DEFAULT_AUDIO_SINK@)"; done
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 2; echo "step $(step) | $(wpctl get-volume @DEFAULT_AUDIO_SINK@)"; done
 	kill $CAT; sleep 1
 elif [ "$1" = ohm ]; then
 	# Silent (zeros, never a song): the module registers with ohmd and gets the policy state back;
@@ -109,7 +109,7 @@ elif [ "$1" = pause ]; then
 		dbus-send --print-reply --dest=$M /org/mpris/MediaPlayer2 org.freedesktop.DBus.Properties.Get string:org.mpris.MediaPlayer2.Player string:PlaybackStatus 2>/dev/null | sed -n 's/.*string "\(.*\)"/\1/p'; }
 	sleep 8; echo "player: $(status)"
 	[ -z "$NOALARM" ] && { timedclient-qt5 -e'APPLICATION=nemoalarms;TITLE=Tenrai;type=countdown;alarm;reminder;ticker=10'; echo "alarm in 10 s: dismiss it on the screen"; }
-	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28; do sleep 2; echo "$(date +%T) player: $(status) | pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"; done
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28; do sleep 2; echo "$(date +%T) player: $(status) | pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"; done
 	pkill -f /usr/bin/jolla-mediaplayer; rm -f "$F"
 	grep -E "m-sailfish.*(ohmd|cork|media|stream|limit)" wp.log | grep -v uncorked | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -30
 elif [ "$1" = route ]; then
@@ -124,9 +124,9 @@ elif [ "$1" = route ]; then
 	[ -n "$HIDL" ] && { HYBRIS_USE_VENDOR_NAMESPACE=yes /usr/libexec/audiosystem-passthrough/audiosystem-passthrough \
 		-v -t af -i 18 -a unix:path=$T/pulse/dbus-socket > hidl.log 2>&1 & H=$!; }
 	[ -n "$CALL" ] && { echo "now: call the phone, answer, speaker on and off, hang up (60 s)"
-		for i in $(seq 20); do sleep 3; echo "$(date +%T) $(card)"; done; }
+		for _ in $(seq 20); do sleep 3; echo "$(date +%T) $(card)"; done; }
 	[ -n "$JACK" ] && { echo "now: plug the headphones in, wait, pull them out (30 s)"
-		for i in $(seq 10); do sleep 3; echo "$(date +%T) $(card)"; done; }
+		for _ in $(seq 10); do sleep 3; echo "$(date +%T) $(card)"; done; }
 	[ -n "$HIDL" ] && { kill $H; echo "--- passthrough:"; tail -40 hidl.log; }
 	grep -E "m-sailfish.*(route|card|call|steps|jack)" wp.log | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -40
 elif [ "$1" = levels ]; then
@@ -189,7 +189,7 @@ elif [ "$1" = unplug ]; then
 	# Silent (zeros): pull the USB cable in the next 40 s; ohmd must go back to ihf.
 	head -c 7680000 /dev/zero | pw-cat -p --raw --format s16 --rate 48000 --channels 2 - & CAT=$!
 	sleep 2; echo "stream on: $(pw-link -l | grep -c alsa_output) links"; echo "READY: unplug now"
-	for i in $(seq 40); do pw-link -l | grep -q alsa_output || break; sleep 1; done
+	for _ in $(seq 40); do pw-link -l | grep -q alsa_output || break; sleep 1; done
 	sleep 3; echo "after unplug:"; wpctl status | sed -n '/Sinks:/,/Sources:/p'; pw-link -l | grep -E "pw-cat|droid" | head
 	grep -E "USB audio|route sink|route (ihf|usb)" wp.log | tail -6; kill $CAT 2>/dev/null
 elif [ "$1" = usbkeys ]; then

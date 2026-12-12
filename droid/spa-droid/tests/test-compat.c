@@ -480,8 +480,9 @@ static void test_modargs(void)
 
 	printf("\nmodule arguments\n");
 	check("they parse", ma != NULL);
-	check("arguments that are nothing at all still parse",
-			pa_modargs_new(NULL, NULL) != NULL);
+	pa_modargs *none = pa_modargs_new(NULL, NULL);
+	check("arguments that are nothing at all still parse", none != NULL);
+	pa_modargs_free(none);
 	check_str("a path comes back whole", "/etc/x.xml",
 			pa_modargs_get_value(ma, "config", NULL));
 	check_str("a missing key falls back", "fallback",
