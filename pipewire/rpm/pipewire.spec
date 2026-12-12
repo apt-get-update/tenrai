@@ -1,10 +1,13 @@
 Name:       pipewire
 Summary:    Audio server, built for Sailfish OS (Tenrai)
 Version:    1.6.12
-Release:    2
+Release:    3
 License:    MIT and LGPLv2+
 URL:        https://pipewire.org
 Source0:    %{name}-%{version}.tar.bz2
+# CVE-2026-14330: bound alloca sizes (upstream ed2c0ad4, by hand). sfdk skips
+# the prep section: ../build.sh applies the Patch lines to a copy of upstream/.
+Patch0:     0001-CVE-2026-14330-bound-alloca-sizes.patch
 BuildRequires: meson >= 0.61.1
 BuildRequires: ninja
 BuildRequires: gcc-c++
@@ -32,7 +35,7 @@ Requires:   %{name} = %{version}-%{release}
 Headers and pkg-config files for building against PipeWire and SPA.
 
 %prep
-%autosetup -n %{name}-%{version}/upstream
+%autosetup -p1 -n %{name}-%{version}/upstream
 
 %build
 # Audio only: no video, no JACK, no session manager (WirePlumber is its own package),

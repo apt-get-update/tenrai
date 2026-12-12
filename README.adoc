@@ -33,6 +33,7 @@ From the https://github.com/apt-get-update/tenrai/releases/latest[release]: unpa
 
 [source,sh]
 ----
+pipewire/build.sh                             # pipewire/RPMS: PipeWire with rpm/*.patch (sfdk)
 ./package.sh                                  # RPMS/tenrai-*.rpm (needs the pipewire and wireplumber RPMs)
 devel-su pkcon install-local tenrai-*.rpm     # on the phone: nothing changes yet
 tenrai-switch pipewire                        # PipeWire takes PulseAudio's place, kept across reboots;
