@@ -5,15 +5,70 @@ D=$HOME/.config/systemd/user/pulseaudio.service.d
 F=/usr/share/tenrai/90-tenrai.conf
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 sc() { systemctl --user "$@"; }
+
+# Bluetooth headsets. A sound server's A2DP endpoints die with it, so music on a
+# headset stops at a switch; HFP stays (oFono owns it). BlueZ shows the server's
+# A2DP source endpoint as 110a in Adapter1.UUIDs, and a live A2DP link as a
+# transport object <device>/sepN/fdM.
+bz() { v=$1; shift; busctl --system "$v" org.bluez "$@" 2>/dev/null; }
+tree() { busctl --system --list tree org.bluez 2>/dev/null; }
+prop() { bz get-property "$1" org.bluez.Device1 "$2"; }
+conn() { [ "$(prop "$1" Connected)" = "b true" ]; }
+gone() { ! conn "$1"; }
+src_ep() { bz get-property "$1" org.bluez.Adapter1 UUIDs | grep -q 0000110a; }
+no_src_ep() { ! src_ep "$1"; }
+transport() { tree | grep -q "^$1/sep[0-9]*/fd[0-9]*\$"; }
+hfp() { a=$(echo "${1##*/dev_}" | tr _ :)
+	busctl --system call org.ofono / org.ofono.HandsfreeAudioManager GetCards 2>/dev/null | grep -q "$a"; }
+# waitfor SECONDS cmd args...: poll once a second
+waitfor() { n=$1; shift; until "$@"; do [ "$n" -le 0 ] && return 1; sleep 1; n=$((n-1)); done; }
+A2DP=0000110b-0000-1000-8000-00805f9b34fb
+HFP=0000111e-0000-1000-8000-00805f9b34fb
+
+headsets() {
+	for d in $(tree | grep '/dev_[0-9A-F_]*$'); do
+		conn "$d" || continue
+		prop "$d" UUIDs | grep -qE '0000110b|0000111e' && echo "$d"
+	done
+}
+
+# A2DP again on the new server: ConnectProfile first (no Disconnect: a call in
+# progress keeps its HFP link); a full reconnect only when no transport comes.
+reconnect() {
+	d=$1
+	if prop "$d" UUIDs | grep -q 0000110b; then
+		waitfor 15 src_ep "${d%/dev_*}" || echo "no A2DP endpoint from the new server" >&2
+		conn "$d" && bz call "$d" org.bluez.Device1 ConnectProfile s $A2DP
+		for _ in 1 2; do
+			waitfor 6 transport "$d" && break
+			bz call "$d" org.bluez.Device1 Disconnect
+			waitfor 5 gone "$d"
+			sleep 1
+			bz call "$d" org.bluez.Device1 Connect
+		done
+	fi
+	if prop "$d" UUIDs | grep -q 0000111e && ! waitfor 3 hfp "$d"; then
+		bz call "$d" org.bluez.Device1 ConnectProfile s $HFP
+		waitfor 6 hfp "$d"
+	fi
+	transport "$d" && m=A2DP || m="no A2DP"
+	echo "reconnected: $(prop "$d" Alias | cut -d'"' -f2) ($m)"
+}
+
 case $1 in
 pipewire|pulseaudio)
+	bt=$(headsets)
 	sc stop pulseaudio.service tenrai-wireplumber.service tenrai-pipewire.service
+	[ -n "$bt" ] && waitfor 5 no_src_ep "${bt%%/dev_*}"
 	if [ "$1" = pipewire ]; then mkdir -p "$D" && ln -sf "$F" "$D/90-tenrai.conf"
 	else rm -f "$D/90-tenrai.conf"; rmdir "$D" 2>/dev/null; fi
-	sc daemon-reload && sc start pulseaudio.service ;;
+	sc daemon-reload && sc start pulseaudio.service
+	# Clients that connect only once, at start (Shoal Bridge's AirPods daemon says so).
+	sc try-restart shoal-bridge-airpods.service 2>/dev/null
+	for d in $bt; do reconnect "$d"; done ;;
 "") ;;
 *) echo "usage: tenrai-switch [pipewire|pulseaudio]" >&2; exit 2 ;;
 esac
 [ -e "$D/90-tenrai.conf" ] && echo "sound server: PipeWire" || echo "sound server: PulseAudio"
 echo "pulseaudio.service: $(sc is-active pulseaudio.service)"
-if [ -n "$1" ]; then echo "Bluetooth headsets: reconnect them, they come back only on a new connection"; fi
+[ -n "$1" ] && echo "apps that were playing get sound back after a restart, as after Settings → Utilities → Restart audio"

@@ -1,0 +1,8 @@
+# Tenrai: tenrai-switch run by the user's systemd, so Settings can switch with one D-Bus call
+# (StartUnit tenrai-switch@pipewire.service or tenrai-switch@pulseaudio.service).
+[Unit]
+Description=Switch the sound server to %i (Tenrai)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/tenrai-switch %i

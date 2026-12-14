@@ -5,6 +5,8 @@ Description=WirePlumber (Tenrai)
 # (Restart=always) and pull pipewire up again, not be stopped and left down.
 Wants=tenrai-pipewire.service
 After=tenrai-pipewire.service
+# Restarted with pulseaudio.service, as tenrai-pipewire.service.
+PartOf=pulseaudio.service
 
 [Service]
 ExecStart=/usr/bin/wireplumber
