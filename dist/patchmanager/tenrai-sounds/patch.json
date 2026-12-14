@@ -1,0 +1,12 @@
+{
+    "name": "tenrai-sounds",
+    "display_name": "Tenrai: sound server in Sounds",
+    "description": "Adds a Sound server row to Settings → Sounds, under the volume: PipeWire (Tenrai) or PulseAudio. Ships with the tenrai package.",
+    "category": "settings",
+    "author": "apt-get-update",
+    "discussion": "",
+    "donations": "",
+    "sources": "https://github.com/apt-get-update/tenrai",
+    "version": "0.1.0",
+    "compatible": ["5.2.0.22"]
+}

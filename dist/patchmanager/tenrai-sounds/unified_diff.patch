@@ -1,0 +1,21 @@
+--- a/usr/share/jolla-settings/pages/sounds/SoundsPage.qml
++++ b/usr/share/jolla-settings/pages/sounds/SoundsPage.qml
+@@ -6,6 +6,7 @@
+ import Sailfish.Policy 1.0
+ import com.jolla.settings 1.0
+ import com.jolla.settings.system 1.0
++import "../tenrai"
+ 
+ Page {
+     ProfileControl {
+@@ -115,6 +116,10 @@
+                 width: parent.width
+             }
+ 
++            TenraiServerComboBox {
++                width: parent.width
++            }
++
+             Item {
+                 width: 1
+                 height: Theme.paddingLarge

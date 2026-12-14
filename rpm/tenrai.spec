@@ -11,6 +11,11 @@ Requires:   wireplumber >= 0.5.19
 Requires:   systemd
 # The volume steps and levels the glue module reads: /etc/pulse and /var/lib/nemo-pulseaudio-parameters.
 Requires:   droid-config-pulseaudio-settings
+# Only the Jolla Phone 2026: Tenrai needs its AIDL audio HAL (the Xperias have HIDL).
+Requires:   droid-hal-version-jp2601
+# The Sounds row: jolla-settings, and Nemo.DBus to call systemd.
+Requires:   jolla-settings
+Requires:   nemo-qml-plugin-dbus-qt5
 
 %global debug_package %{nil}
 %global __os_install_post %{nil}
@@ -19,7 +24,8 @@ Requires:   droid-config-pulseaudio-settings
 Plays and records through the phone's Android audio HAL with PipeWire, and
 speaks to lipstick, ohmd and ngfd as PulseAudio did. Installed, nothing
 changes: "tenrai-switch pipewire" makes it the sound server, "tenrai-switch
-pulseaudio" goes back.
+pulseaudio" goes back. The Patchmanager patch "Tenrai: sound server in
+Sounds" puts the same switch in Settings → Sounds.
 
 %install
 R=%{tenrai_root}
@@ -31,11 +37,27 @@ cp -r $R/dist/pipewire $R/dist/wireplumber %{buildroot}%{_datadir}/
 install -Dm644 -t %{buildroot}%{_userunitdir} $R/dist/systemd/*.service
 install -Dm644 $R/dist/systemd/90-tenrai.conf %{buildroot}%{_datadir}/tenrai/90-tenrai.conf
 install -Dm755 $R/dist/tenrai-switch %{buildroot}%{_bindir}/tenrai-switch
+install -Dm644 $R/dist/settings/tenrai.json %{buildroot}%{_datadir}/jolla-settings/entries/tenrai.json
+install -Dm644 -t %{buildroot}%{_datadir}/jolla-settings/pages/tenrai $R/dist/settings/*.qml
+# The Sounds row's text: catalog "tenrai", loaded by jolla-settings from tenrai.json (as Jolla's own
+# sounds.json loads settings-system). Qt 5's lrelease: Settings runs on Qt 5.
+mkdir -p %{buildroot}%{_datadir}/translations
+lrelease-qt5 -silent -idbased $R/dist/translations/tenrai.ts -qm %{buildroot}%{_datadir}/translations/tenrai_eng_en.qm
+for t in $R/dist/translations/tenrai-*.ts; do
+	lrelease-qt5 -silent -idbased "$t" -qm %{buildroot}%{_datadir}/translations/$(basename "$t" .ts).qm
+done
+install -Dm644 -t %{buildroot}%{_datadir}/patchmanager/patches/tenrai-sounds $R/dist/patchmanager/tenrai-sounds/*
+install -Dm644 $R/dist/applications/tenrai.desktop %{buildroot}%{_datadir}/applications/tenrai.desktop
+for s in 86 108 128 172; do
+	install -Dm644 $R/dist/icons/${s}x${s}/tenrai.png %{buildroot}%{_datadir}/icons/hicolor/${s}x${s}/apps/tenrai.png
+done
 install -Dm644 $R/droid/spa-droid/NOTICE %{buildroot}%{_datadir}/licenses/%{name}/NOTICE
 
 %preun
 # Removed while switched: PulseAudio must come back (Sailfish has one user).
 if [ $1 -eq 0 ]; then rm -f /home/*/.config/systemd/user/pulseaudio.service.d/90-tenrai.conf; fi
+# The Sounds patch uses pages/tenrai: take it off first, or Settings → Sounds breaks.
+if [ $1 -eq 0 ] && [ -x /usr/sbin/patchmanager ]; then /usr/sbin/patchmanager -u tenrai-sounds >/dev/null 2>&1 || :; fi
 
 %triggerin -- pipewire, wireplumber
 # New daemons on disk, old ones still running: restart them for every user who
@@ -55,4 +77,10 @@ done
 %{_userunitdir}/tenrai-*.service
 %{_datadir}/tenrai
 %{_bindir}/tenrai-switch
+%{_datadir}/jolla-settings/entries/tenrai.json
+%{_datadir}/jolla-settings/pages/tenrai
+%{_datadir}/translations/tenrai*.qm
+%{_datadir}/patchmanager/patches/tenrai-sounds
+%{_datadir}/applications/tenrai.desktop
+%{_datadir}/icons/hicolor/*/apps/tenrai.png
 %{_datadir}/licenses/%{name}

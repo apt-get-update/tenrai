@@ -1,6 +1,8 @@
 = 天籟 Tenrai
 
-image:docs/tests.svg[Tests] image:docs/lint.svg[Lint]
+image::art/icon.png[Tenrai,160]
+
+image:docs/tests.svg[Tests] image:docs/lint.svg[Lint] image:docs/secrets.svg[Secrets]
 
 PipeWire on Sailfish OS, for the Jolla Phone 2026 (JP2601).
 
@@ -17,7 +19,8 @@ It brings Bluetooth absolute volume (the phone's keys and the headset move toget
 ** `android-headers/`: AOSP 16 headers (Apache-2.0).
 ** `wireplumber/droid.lua`: the WirePlumber monitor that makes the droid nodes, from furios_pipewire (MIT).
 * `sailfish/`: the WirePlumber module that speaks to lipstick (volume bar and keys) as PulseAudio did.
-* `dist/`, `rpm/tenrai.spec`: the phone's package: configs, user units, `tenrai-switch`.
+* `dist/`, `rpm/tenrai.spec`: the phone's package: configs, user units, `tenrai-switch`, the Settings → Sounds row (`dist/settings/`, a Patchmanager patch in `dist/patchmanager/`), and a hidden `tenrai.desktop` that gives the package its name and icon (Harpoon shows them).
+* `art/`: the icon. `python3 icon.py` makes `icon.png` and the launcher sizes in `dist/icons/`.
 * `test/`: plays a sound through PipeWire, with PulseAudio stopped for a few seconds.
 
 == Build and test
@@ -43,7 +46,9 @@ tenrai-switch pipewire                        # PipeWire takes PulseAudio's plac
 tenrai-switch pulseaudio                      # back
 ----
 
-NOTE: No sound from a Bluetooth headset after an install, an upgrade or a switch? Turn it off and on again (or disconnect and reconnect it): the sound server restarted, and the headset only comes back when it connects again.
+The same switch in Settings → Sounds, as a "Sound server" row under the volume: Patchmanager → "Tenrai: sound server in Sounds" → apply (the patch comes with the package).
+
+NOTE: Bluetooth headsets that are connected during an install, an upgrade or a switch are reconnected by `tenrai-switch`: the new sound server gets them only on a new connection.
 
 == Licence
 
