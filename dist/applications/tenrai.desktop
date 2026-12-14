@@ -1,0 +1,9 @@
+# Not a launcher entry (NoDisplay): it gives the package a name and an icon, which Harpoon
+# reads from /usr/share/applications/<package>.desktop. The switch is a row in Settings → Sounds (Patchmanager).
+[Desktop Entry]
+Type=Application
+Name=Tenrai
+Comment=PipeWire on Sailfish OS
+Icon=tenrai
+Exec=/usr/bin/true
+NoDisplay=true
