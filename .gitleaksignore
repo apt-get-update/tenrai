@@ -1,0 +1,3 @@
+# gitleaks (test/secrets.sh): false positives, one fingerprint a line, why above it.
+# AOSP's hwcomposer2.h, vendored: a comment that lists the names of HDR blob types.
+3e1357be35137f1d91c7f481bb8519a4a262ac58:droid/android-headers/hardware/hwcomposer2.h:generic-api-key:2423

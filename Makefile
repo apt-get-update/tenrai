@@ -2,12 +2,13 @@
 # PHONE: ssh host of the phone (default jolla).
 PHONE ?= jolla
 
-.PHONY: help package phone phone-install check check-baseline test test-baseline fuzz clean
+.PHONY: help package phone phone-install check check-baseline test test-baseline fuzz secrets clean
 
 help:
 	@echo "make package         cross-build and pack RPMS/tenrai-*.aarch64.rpm (make phone: the same)"
 	@echo "make phone-install   copy it to PHONE and reinstall it (devel-su asks the password)"
-	@echo "make check           static, fast (shellcheck, luacheck, spa-json, tools); fails on a new finding"
+	@echo "make check           static, fast (shellcheck, luacheck, spa-json, tools), then make secrets; fails on a new finding"
+	@echo "make secrets         gitleaks: the git history, the changes and the new files (.gitleaksignore)"
 	@echo "make test            runs code on the PC: -fanalyzer, ASan/UBSan and TSan tests, fuzz corpus replay"
 	@echo "make fuzz            the two libFuzzer harnesses, 60 s each (new inputs: build/check/fuzz/)"
 	@echo "make check-baseline  accept the current findings as known (test/check.baseline; test-baseline: test/test.baseline)"
@@ -29,16 +30,19 @@ phone-install: package
 	new=$$(ssh $(PHONE) "for f in$$files; do case \$$f in tenrai-*) ;; *) rpm -U --test --nodeps \$$f >/dev/null 2>&1 && echo \$$f;; esac; done") && \
 	if [ -n "$$new" ]; then echo "also:" $$new; inst="pkcon -y install-local $$(echo $$new) &&"; else inst=; fi && \
 	ssh -t $(PHONE) devel-su sh -c "'$$inst rpm -U --force $${rpm##*/}'" && \
-	ssh $(PHONE) rm$$files && echo "installed on $(PHONE): now tenrai-switch pipewire there; reconnect Bluetooth headsets"
+	ssh $(PHONE) rm$$files && echo "installed on $(PHONE): now tenrai-switch pipewire there"
 
 check:
-	test/check.sh check
+	@rc=0; test/check.sh check || rc=1; test/secrets.sh || rc=1; exit $$rc
+
+secrets:
+	test/secrets.sh
 
 check-baseline:
 	BASELINE=1 test/check.sh check
 
 test:
-	test/check.sh test
+	@rc=0; test/check.sh test || rc=1; sh test/bt-switch.sh || rc=1; exit $$rc
 
 test-baseline:
 	BASELINE=1 test/check.sh test
