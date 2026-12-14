@@ -8,6 +8,9 @@ URL:        https://git.neptune.one/dragon/tenrai
 AutoReqProv: no
 Requires:   pipewire >= 1.6.12-3
 Requires:   wireplumber >= 0.5.19
+# PipeWire's AAC codec for Bluetooth (in no Sailfish repo). Named here so Harpoon takes the
+# release's fdk-aac-free RPM too: it installs only what the app's package names.
+Requires:   fdk-aac-free >= 2.0.3
 Requires:   systemd
 # The volume steps and levels the glue module reads: /etc/pulse and /var/lib/nemo-pulseaudio-parameters.
 Requires:   droid-config-pulseaudio-settings
