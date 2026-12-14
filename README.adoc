@@ -34,7 +34,7 @@ test/run.sh       # PulseAudio off, a sound on the speaker, PulseAudio on
 
 == Install and switch
 
-From the https://github.com/apt-get-update/tenrai/releases/latest[release]: unpack `tenrai-0.2.0.tar`, then `devel-su pkcon install-local *.rpm` and `tenrai-switch pipewire`. Or build it:
+From the https://github.com/apt-get-update/tenrai/releases/latest[release]: unpack `tenrai-0.2.1.tar`, then `devel-su pkcon install-local *.rpm` and `tenrai-switch pipewire`. Or build it:
 
 [source,sh]
 ----
