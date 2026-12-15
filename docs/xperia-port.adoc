@@ -1,0 +1,23 @@
+= Tenrai on the Xperia 10 III: port plan
+
+Status: plan, not started (14/12/2026).
+
+== What the phone shows
+
+* Sony Xperia 10 III (pdx213), Sailfish OS 5.2.0.22, Android 11 base.
+* Qualcomm HAL `audio.primary.sm6350.so`, opened by PulseAudio through libhybris, as Tenrai does on the JP2601.
+* Same Jolla stack as the JP2601: `audiosystem-passthrough` and `module-droid-hidl`. AIDL vs HIDL is not the blocker.
+* The policy XML has Bluetooth (`bluetooth_audio_policy_configuration.xml`, 4 routes): the JP2601's workarounds for missing Bluetooth are not needed.
+* No Android 11 audio headers on the phone, and `droid-hal-pdx213-devel` is not in its repos: take them from the SDK's pdx213 target or from AOSP 11.
+
+== Steps
+
+. *Build*: make the Android version, `DROID_DEVICE_STRING` and the header dir settable in `droid/spa-droid/meson.build` (now fixed to JP2601, Android 16). One build per phone. About half a day.
+. *Package*: `rpm/tenrai.spec` requires `droid-hal-version-jp2601`; make the device a build option, one RPM per phone. Small.
+. *MediaTek-only code*: `realcall`, the RIL mute error 38 and the BTCVSD Bluetooth path (`droid-pcm.c`, `droid-device.c`) become options, off on the Xperia.
+. *Qualcomm calls (main risk)*: Tenrai does not replace `module-droid-hidl`. If the modem side sends HAL parameters through it, call audio may fail. Only a real call on the Xperia tells.
+. *Tests on the Xperia*: silent `test/smoke.sh`, then playback, mic, jack, Bluetooth, USB, a call. `tenrai-switch pulseaudio` is the way back.
+
+== Estimate
+
+Steps 1 to 3: about a day. Step 4: unknown, hours to days.
