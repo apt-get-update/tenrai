@@ -48,6 +48,7 @@ void hal_stub_reset(void)
 	hal_stub.open_input_works = true;
 	hal_stub.module_works = true;
 	hal_stub.is_primary = true;
+	hal_stub.has_primary = true;
 	hal_stub.set_volume_result = 0;
 	hal_stub.reconfigure_works = true;
 	hal_stub.set_mode_works = true;
@@ -194,6 +195,8 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
 	/* What the HAL would be told, recorded even when the open fails: the
 	 * question "was it asked for the FAST port" is about the request. */
 	hal_stub.output_flags = mix_port ? mix_port->flags : 0;
+	if (mix_port && (mix_port->flags & AUDIO_OUTPUT_FLAG_PRIMARY))
+		hal_stub.primary_route_opens++;
 	snprintf(hal_stub.last_output_mix_port, sizeof(hal_stub.last_output_mix_port),
 			"%s", mix_port && mix_port->name ? mix_port->name : "(none)");
 	if (hal_stub.output_opens_failing > 0) {
@@ -257,6 +260,12 @@ bool pa_droid_stream_is_primary(pa_droid_stream *s)
 {
 	(void) s;
 	return hal_stub.is_primary;
+}
+
+pa_droid_stream *pa_droid_hw_primary_output_stream(pa_droid_hw_module *hw)
+{
+	(void) hw;
+	return hal_stub.has_primary ? &the_stream : NULL;
 }
 
 int pa_droid_stream_set_route(pa_droid_stream *s, dm_config_port *port)

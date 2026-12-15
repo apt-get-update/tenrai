@@ -497,21 +497,41 @@ static int hal_open_output(struct impl *this)
 			mix->name, dev->name, spec.rate, spec.channels,
 			pa_droid_stream_buffer_size(this->stream));
 
-	/* Without these two steps the stream opens but stays silent.
-	 * PulseAudio's droid-sink does exactly the same
-	 * (do_routing/update_volumes). */
-	/* ONLY on the primary stream: pa_droid_stream_set_route() checks this
-	 * with an assertion and aborts the whole process if you try it on another
-	 * mix port (voip_rx, for instance). Routing applies to all open streams
-	 * anyway - the primary one sets it.
-	 * Known inherited side effect (voip/call too, not new here): the vendored
-	 * pa_droid_open_output_stream re-routes an already-open PRIMARY stream to
-	 * this open's dev. A non-primary node has no card.profile.device, so dev
-	 * falls back to the default output (Speaker) - opening it while the primary
-	 * is on Earpiece/BT SCO yanks the primary to Speaker. A follow-up could
-	 * resolve dev to the primary's active route for non-primary opens. */
-	if (!pa_droid_stream_is_primary(this->stream))
+	/* Without a route the stream opens but stays silent. PulseAudio's
+	 * droid-sink does the same (do_routing/update_volumes).
+	 * pa_droid_stream_set_route() asserts PRIMARY and aborts on any other
+	 * mix port, so only the primary sets the route - and its set_route
+	 * patches EVERY open output to the device. A non-primary (fast/voip)
+	 * output opened while no primary is open - music suspended during a
+	 * call - therefore gets no patch and is silent. Open a primary just
+	 * long enough to create the patches, then close it: closing an output
+	 * does not release another stream's patch, so this one stays routed.
+	 * The primary mix port allows one open, so it must not be held.
+	 * Known inherited side effect: the vendored open re-routes an already-
+	 * open PRIMARY to this open's dev (Speaker fallback for a non-primary
+	 * node), yanking Earpiece/BT SCO to Speaker. */
+	if (!pa_droid_stream_is_primary(this->stream)) {
 		DIAG(this, "not the primary stream - the primary one does the routing");
+		if (!pa_droid_hw_primary_output_stream(this->hw)) {
+			dm_config_port *pmix = dm_config_find_mix_port(
+					this->hw->enabled_module, "primary output");
+			pa_sample_spec hspec = {
+				.format = PA_SAMPLE_S16LE, .rate = 48000, .channels = 2 };
+			pa_channel_map hmap;
+			pa_droid_stream *holder;
+			pa_channel_map_init_stereo(&hmap);
+			holder = pmix ? pa_droid_open_output_stream(
+					this->hw, &hspec, &hmap, pmix, dev) : NULL;
+			if (holder) {
+				DIAG(this, "no primary open - routed via a brief primary open to %s",
+						dev->name);
+				pa_droid_stream_unref(holder);
+			} else {
+				spa_log_warn(this->log, NAME " no primary stream to route this "
+						"output - it may stay silent");
+			}
+		}
+	}
 	else if (pa_droid_stream_set_route(this->stream, dev) < 0)
 		spa_log_warn(this->log, NAME " routing to \"%s\" failed", dev->name);
 	else

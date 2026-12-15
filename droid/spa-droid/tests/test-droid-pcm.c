@@ -3084,6 +3084,41 @@ static void test_fast_output(void)
 	free_node(this);
 }
 
+/* A call arrives while music is suspended: no primary stream is open. The
+ * fast output must still be routed, so the node opens a primary briefly to
+ * create the audio patches and closes it again - the primary mix port allows
+ * one open, so it cannot be held. Without this the call is silent. */
+static void test_fast_output_no_primary(void)
+{
+	struct impl *this;
+	struct spa_dict_item items[] = {
+		SPA_DICT_ITEM_INIT("droid.config", TEST_FIXTURE_FAST),
+		SPA_DICT_ITEM_INIT("droid.mix-port", "fast"),
+	};
+	struct spa_dict d = SPA_DICT_INIT(items, SPA_N_ELEMENTS(items));
+
+	section("the low-latency output with no primary open");
+	reset_all();
+	hal_stub.enabled_module = fast_module;
+	hal_stub.is_primary = false;
+	hal_stub.has_primary = false;   /* music suspended during the call */
+	this = make_node(false, &d);
+	if (!check("the node is there", this != NULL))
+		return;
+	negotiate(this, 48000, 2);
+	check_int("the stream opens", 0, hal_open(this));
+	check_int("the fast output plus a brief primary: two opens",
+			2, hal_stub.output_opens);
+	check_int("the brief primary was opened to do the routing",
+			1, hal_stub.primary_route_opens);
+	check_int("and closed again - the primary slot stays free",
+			1, hal_stub.stream_unrefs);
+	check_str("the routing open went to the primary mix port",
+			"primary output", hal_stub.last_output_mix_port);
+	hal_close(this);
+	free_node(this);
+}
+
 int main(void)
 {
 	/* The configuration parser announces every file it reads on stderr, and
@@ -3122,6 +3157,7 @@ int main(void)
 	test_hal_open_capture();
 	test_hal_open_capture_ports();
 	test_fast_output();
+	test_fast_output_no_primary();
 	test_route_names();
 	test_apply_route();
 	test_bluetooth_reopen();

@@ -16,6 +16,9 @@ struct hal_stub {
 	/* what happened */
 	unsigned module_opens, module_refs, module_unrefs, locks;
 	unsigned output_opens, input_opens, stream_unrefs;
+	/* Opens asked for on a PRIMARY mix port - the brief primary open a
+	 * non-primary output uses to get itself routed when no primary is up. */
+	unsigned primary_route_opens;
 	unsigned writes, reads;
 	size_t bytes_written, bytes_read;
 	unsigned route_calls, mode_calls, parameter_calls;
@@ -45,6 +48,10 @@ struct hal_stub {
 	 * phone without sound. */
 	unsigned output_opens_failing;
 	bool reconfigure_works, set_mode_works, is_primary;
+	/* Whether a primary output stream is already open. false models music
+	 * suspended during a call: the fast output then has no primary to route
+	 * through and must open one briefly itself. */
+	bool has_primary;
 	/* Upstream's reconfigure closes the HAL input stream and opens a new
 	 * one. These make that visible: how long the stream is gone for, how
 	 * many reads arrived while it was, and a reconfigure whose reopen fails
