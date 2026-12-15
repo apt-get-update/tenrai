@@ -193,6 +193,8 @@ struct _WpSailfishPlugin
   GList *peers;
   guint32 sink;
   gchar *route;
+  gchar *ohmd_sink;         /* ohmd's last sink device, before the alien override */
+  gboolean alien;           /* that route is carried to the headset: alien_call () */
   struct steps media;
   guint current;
   struct steps calls;       /* the call's steps on this route */
@@ -1654,6 +1656,8 @@ media_notify (WpSailfishPlugin *self, const gchar *group, guint size, const gcha
       "info", g_variant_new ("(ssss)", "media", "audio_playback", group, state), NULL);
 }
 
+static void refresh_sink (WpSailfishPlugin *self);
+
 /* group NULL: the stream is gone. */
 static void
 set_group (WpSailfishPlugin *self, WpNode *node, const gchar *group)
@@ -1685,6 +1689,8 @@ set_group (WpSailfishPlugin *self, WpNode *node, const gchar *group)
     media_notify (self, was, 0, "inactive");
     media_notify (self, group, 1, "active");
   }
+  if (!output && (!g_strcmp0 (group, "aliencall") || !g_strcmp0 (was, "aliencall")))
+    refresh_sink (self);
 }
 
 static void
@@ -1767,6 +1773,7 @@ update_bt (WpSailfishPlugin *self)
     send_states (self, sco_types, bt);
     wp_info_object (self, "Bluetooth %s, told ohmd", bt ? "on" : "off");
   }
+  refresh_sink (self);
 }
 
 static void
@@ -2038,6 +2045,25 @@ set_sco (WpSailfishPlugin *self, gboolean on)
     self->sco_timer = g_timeout_add (1500, sco_stream, self);
 }
 
+/* An Android call captures voice (aliencall) but labels its playback as media,
+ * so ohmd sends it to the speaker or A2DP. With a headset on, carry it there
+ * on the call route instead. Not in a cellular call: that one has its own route.
+ * The headset is the card, not self->bt: that one holds on in a call. */
+static gboolean
+alien_call (WpSailfishPlugin *self)
+{
+  return !self->call && group_size (self->inputs, "aliencall") > 0 && self->btcards &&
+      wp_object_manager_get_n_objects (self->btcards) > 0;
+}
+
+/* The media routes the override takes; wired, USB and HFP stay as ohmd chose. */
+static gboolean
+alien_media_route (const gchar *device)
+{
+  return !g_strcmp0 (device, "ihf") || !g_strcmp0 (device, "ihfforalien") ||
+      !g_strcmp0 (device, "bta2dp") || !g_strcmp0 (device, "bta2dpforalien");
+}
+
 /* ohmd's route ("sink", "earpieceforcall", "hp"): its port and card profile
  * from xpolicy.conf; the mode picks the volume steps. */
 static void
@@ -2049,8 +2075,20 @@ set_route (WpSailfishPlugin *self, const gchar *type, const gchar *device, const
 
   if (d < 0 || !device)
     return;
-  if (d == 0)
+  if (d == 0) {
+    /* device may be self->ohmd_sink itself (refresh_sink): copy before freeing. */
+    gchar *saved = g_strdup (device);
+
+    g_free (self->ohmd_sink);
+    self->ohmd_sink = saved;
+    device = saved;
+    self->alien = alien_call (self);
+    if (self->alien && alien_media_route (device)) {
+      wp_info_object (self, "Android call: %s carried to the headset", device);
+      device = "bthfpforalien";
+    }
     set_sco (self, g_str_has_prefix (device, "bthsp") || g_str_has_prefix (device, "bthfp"));
+  }
   key = g_strdup_printf ("%s:%s", type, device);
   port = resolve (self, g_hash_table_lookup (self->ports, key));
   profile = resolve (self, g_hash_table_lookup (self->profiles, device));
@@ -2073,6 +2111,14 @@ set_route (WpSailfishPlugin *self, const gchar *type, const gchar *device, const
     update_sink (self);
   }
   apply_card (self);
+}
+
+/* Re-apply ohmd's sink route when the alien-call override comes or goes. */
+static void
+refresh_sink (WpSailfishPlugin *self)
+{
+  if (self->ohmd_sink && alien_call (self) != self->alien)
+    set_route (self, "sink", self->ohmd_sink, self->mode);
 }
 
 static void
@@ -2299,6 +2345,13 @@ on_nodes_installed (WpObjectManager *om, WpSailfishPlugin *self)
   update_usb (self);
 }
 
+/* A headset came or went: the alien-call override may follow. */
+static void
+on_btcards_changed (WpObjectManager *om, WpSailfishPlugin *self)
+{
+  refresh_sink (self);
+}
+
 /* --- the wired jack --- */
 
 #define LONGS(n) ((n) / (8 * sizeof (gulong)) + 1)
@@ -2473,6 +2526,8 @@ wp_sailfish_plugin_enable (WpPlugin *plugin, WpTransition *transition)
       WP_CONSTRAINT_TYPE_PW_PROPERTY, "device.api", "=s", "bluez5", NULL);
   wp_object_manager_request_object_features (self->btcards, WP_TYPE_DEVICE,
       WP_PIPEWIRE_OBJECT_FEATURES_ALL);
+  g_signal_connect_object (self->btcards, "objects-changed",
+      G_CALLBACK (on_btcards_changed), self, 0);
   wp_core_install_object_manager (core, self->btcards);
 
   g_signal_connect_object (self->mixer, "changed", G_CALLBACK (on_mixer_changed), self, 0);
@@ -2534,6 +2589,8 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
   g_clear_pointer (&self->want[0], g_free);
   g_clear_pointer (&self->want[1], g_free);
   g_clear_pointer (&self->want_profile, g_free);
+  g_clear_pointer (&self->ohmd_sink, g_free);
+  self->alien = FALSE;
   g_clear_pointer (&self->mode, g_free);
   g_clear_object (&self->cards);
   g_clear_object (&self->btcards);
