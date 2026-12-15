@@ -81,6 +81,7 @@ frost.alpha_composite(tint)
 lines = supersampled(lambda d: [d.line(curve(p), fill=80, width=7 * A, joint="curve") for p in (
     [(40, 740), (300, 600), (560, 940), (990, 660)], [(40, 820), (320, 680), (600, 1020), (990, 740)])])
 frost.alpha_composite(white(lines))
+back = frost.copy()
 frost.alpha_composite(phoenix(600), (130, 205))
 
 
@@ -90,10 +91,15 @@ icon.alpha_composite(clip(frost, sleeve))
 icon.save("icon.png")
 
 # Sailfish OS: no padding, the art fills a base shape of its launcher (Jolla's "Apps icon
-# story"), as Ryūgin's: round but for a near-square top-right corner.
+# story"), as Ryūgin's: round but for a square top-right corner (r 1.423 of 86, as Jolla's;
+# the sleeve's own round corner left out).
+# The phoenix a little smaller: its crest and tail almost touched the shape's edge (now 5.5 px
+# of 86 clear): scaled by s around c, then moved by (dx, dy).
+s, c, dx, dy = 0.91, (388.9, 528.7), 0.0, 2.9
+back.alpha_composite(phoenix(round(600 * s)), (round(c[0] + s * (130 - c[0]) + dx), round(c[1] + s * (205 - c[1]) + dy)))
 shape = supersampled(lambda d: (d.rounded_rectangle([0, 0, S * A - 1, S * A - 1], S * A // 2, fill=255),
-                                d.rounded_rectangle([S * A // 2, 0, S * A - 1, S * A // 2], S * A * 3 // 86, fill=255)))
-sailfish = clip(frost, sleeve).crop((70, 150, 800, 880)).resize((S, S), Image.LANCZOS)
+                                d.rounded_rectangle([S * A // 2, 0, S * A - 1, S * A // 2], round(1.423 / 86 * S * A), fill=255)))
+sailfish = back.crop((70, 150, 800, 880)).resize((S, S), Image.LANCZOS)
 clip(sailfish, shape).save("icon-sailfish.png")
 
 # Harpoon and the app list read the icon of /usr/share/applications/tenrai.desktop (NoDisplay):
