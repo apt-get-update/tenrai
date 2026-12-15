@@ -63,6 +63,13 @@
 #define OBJ_CALL_SINK   4
 #define OBJ_CALL_SOURCE 5
 
+/* The HAL's fast/low-latency output mix port. Like the VoIP and call nodes it
+ * gets NO card.profile.device: routing stays the primary stream's job and the
+ * route policy leaves it alone. Only emitted when the config has a FAST output
+ * mix port; droid.output.low_latency=true is what the call policy and a VoIP
+ * app's audio router look for. */
+#define OBJ_FAST_SINK   6
+
 #define PROFILE_OFF           0
 #define PROFILE_DEFAULT       1
 #define PROFILE_VOICECALL     2
@@ -147,6 +154,30 @@ static const char *default_config_file(void)
 static const char *mix_port_of(uint32_t device)
 {
 	return device == DEV_SINK ? "primary output" : "primary input";
+}
+
+/* The fast output mix port, found by its flags - never by name, which is the
+ * vendor's to choose. As PulseAudio's update_sink_types: FAST but not PRIMARY
+ * (the primary sink is not a low-latency one). NULL when the config has no such
+ * port, so the node is simply not emitted. First match in XML order wins: the
+ * JP2601 has one plain FAST port. (PulseAudio takes the last and gates on
+ * DM_OPTION_OUTPUT_FAST; a vendor with several FAST ports, or FAST|MMAP_NOIRQ /
+ * FAST|DIRECT before the plain one, would need that refinement.) */
+static dm_config_port *fast_mix_port(struct impl *this)
+{
+	dm_config_port *port;
+	void *state;
+
+	if (!this->module)
+		return NULL;
+	for (port = dm_list_first_data(this->module->mix_ports, &state); port;
+	     port = dm_list_next_data(this->module->mix_ports, &state)) {
+		if (port->role == DM_CONFIG_ROLE_SOURCE &&
+		    (port->flags & AUDIO_OUTPUT_FLAG_FAST) &&
+		    !(port->flags & AUDIO_OUTPUT_FLAG_PRIMARY))
+			return port;
+	}
+	return NULL;
 }
 
 /* ------------------------------------------------------------- routes */
@@ -667,6 +698,46 @@ static void emit_call_node(struct impl *this, bool sink)
 			sink ? OBJ_CALL_SINK : OBJ_CALL_SOURCE, &info);
 }
 
+/* The fast output: a low-latency sink for clients that ask for one (a VoIP
+ * app's call audio, Rustrx). droid.output.low_latency=true is the property
+ * PulseAudio's droid module sets and the call policy / xmatic's router look
+ * for. Like the VoIP and call nodes: no card.profile.device, low session
+ * priority so nothing lands here by accident. The primary stream keeps doing
+ * all routing; this only opens the HAL's FAST mix port. */
+static void emit_fast_node(struct impl *this)
+{
+	struct spa_device_object_info info;
+	struct spa_dict_item items[14];
+	uint32_t n = 0;
+	dm_config_port *mix = fast_mix_port(this);
+
+	if (!mix)
+		return;
+
+	items[n++] = SPA_DICT_ITEM_INIT("node.name", "droid-fast-sink");
+	items[n++] = SPA_DICT_ITEM_INIT("node.description", "Phone (Low Latency)");
+	items[n++] = SPA_DICT_ITEM_INIT("media.class", "Audio/Sink");
+	items[n++] = SPA_DICT_ITEM_INIT("device.api", DROID_API_NAME);
+	items[n++] = SPA_DICT_ITEM_INIT("droid.mix-port", mix->name);
+	items[n++] = SPA_DICT_ITEM_INIT("droid.output.low_latency", "true");
+	/* S16LE/48000/stereo matches the JP2601's FAST port profiles; the HAL
+	 * overrides at open if a vendor's differs (stream_config_fill warns). */
+	items[n++] = SPA_DICT_ITEM_INIT("audio.format", "S16LE");
+	items[n++] = SPA_DICT_ITEM_INIT("audio.rate", "48000");
+	items[n++] = SPA_DICT_ITEM_INIT("audio.channels", "2");
+	items[n++] = SPA_DICT_ITEM_INIT("audio.position", "FL,FR");
+	items[n++] = SPA_DICT_ITEM_INIT("node.driver", "true");
+	items[n++] = SPA_DICT_ITEM_INIT("priority.session", "400");
+
+	info = SPA_DEVICE_OBJECT_INFO_INIT();
+	info.type = SPA_TYPE_INTERFACE_Node;
+	info.factory_name = "api.droid.pcm";
+	info.change_mask = SPA_DEVICE_OBJECT_CHANGE_MASK_PROPS;
+	info.props = &SPA_DICT_INIT(items, n);
+
+	spa_device_emit_object_info(&this->hooks, OBJ_FAST_SINK, &info);
+}
+
 static void emit_nodes(struct impl *this, bool present)
 {
 	uint32_t i;
@@ -681,6 +752,7 @@ static void emit_nodes(struct impl *this, bool present)
 		emit_voip_node(this, false);
 		emit_call_node(this, true);
 		emit_call_node(this, false);
+		emit_fast_node(this);
 	} else {
 		for (i = 0; i < N_DEVICES; i++)
 			spa_device_emit_object_info(&this->hooks, i, NULL);
@@ -688,6 +760,10 @@ static void emit_nodes(struct impl *this, bool present)
 		spa_device_emit_object_info(&this->hooks, OBJ_VOIP_SOURCE, NULL);
 		spa_device_emit_object_info(&this->hooks, OBJ_CALL_SINK, NULL);
 		spa_device_emit_object_info(&this->hooks, OBJ_CALL_SOURCE, NULL);
+		/* Only if it was emitted: the fast node exists exactly when the
+		 * config has a FAST output mix port, same test as emit_fast_node. */
+		if (fast_mix_port(this))
+			spa_device_emit_object_info(&this->hooks, OBJ_FAST_SINK, NULL);
 	}
 	this->nodes_emitted = present;
 }

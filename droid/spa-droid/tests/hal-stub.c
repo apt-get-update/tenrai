@@ -189,8 +189,13 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
 		const pa_sample_spec *spec, const pa_channel_map *map,
 		dm_config_port *mix_port, dm_config_port *device_port)
 {
-	(void) module; (void) map; (void) mix_port; (void) device_port;
+	(void) module; (void) map; (void) device_port;
 	hal_stub.output_opens++;
+	/* What the HAL would be told, recorded even when the open fails: the
+	 * question "was it asked for the FAST port" is about the request. */
+	hal_stub.output_flags = mix_port ? mix_port->flags : 0;
+	snprintf(hal_stub.last_output_mix_port, sizeof(hal_stub.last_output_mix_port),
+			"%s", mix_port && mix_port->name ? mix_port->name : "(none)");
 	if (hal_stub.output_opens_failing > 0) {
 		hal_stub.output_opens_failing--;
 		return NULL;

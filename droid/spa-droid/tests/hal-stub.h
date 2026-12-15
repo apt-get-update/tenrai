@@ -29,6 +29,13 @@ struct hal_stub {
 	 * is the whole point of the codec handling. */
 	char all_parameters[512];
 	char last_input_device[64];
+	/* The mix port the output stream was opened on, and its flags. The
+	 * flags reach the HAL's openOutputStream through mix_port->flags, so
+	 * this is what the HAL would have been told - FAST for the low-latency
+	 * sink, PRIMARY for the main one. uint32_t because dm_config_port
+	 * stores them that way. */
+	uint32_t output_flags;
+	char last_output_mix_port[64];
 
 	/* what it should answer */
 	bool module_works, open_output_works, open_input_works;

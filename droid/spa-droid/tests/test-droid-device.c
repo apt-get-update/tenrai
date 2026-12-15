@@ -21,6 +21,9 @@
 #ifndef TEST_FIXTURE_TOO_MANY
 #define TEST_FIXTURE_TOO_MANY "tests/audio-policy-too-many.xml"
 #endif
+#ifndef TEST_FIXTURE_FAST
+#define TEST_FIXTURE_FAST "tests/audio-policy-fast.xml"
+#endif
 #include "../src/droid-device.c"
 
 /* droid-device.c names the node factories that live in droid-pcm.c. The test
@@ -596,13 +599,35 @@ static void test_device_description(void)
  * device parses the XML and hands out parameters, and it is the node that
  * would touch hardware.
  */
+/* What was announced about one object, copied while the callback runs: the
+ * props dict lives on the emitter's stack and is gone the moment it returns.
+ * Indexed by object id, so a test can ask what id 6 was told to be. */
+struct object_record {
+	bool present;
+	char factory[64];
+	char type[64];
+	uint32_t n_props;
+	char keys[16][48];
+	char values[16][64];
+};
+
 struct listener_counts {
 	uint32_t info;
 	uint32_t objects;
 	uint32_t removed;
 	uint32_t results;
 	uint32_t answers;
+	struct object_record seen[8];
 };
+
+static const char *object_prop(const struct object_record *r, const char *key)
+{
+	uint32_t i;
+	for (i = 0; i < r->n_props; i++)
+		if (spa_streq(r->keys[i], key))
+			return r->values[i];
+	return NULL;
+}
 
 /* enum_params answers through this, not through its return value - the device
  * builds each pod and emits it, one result per parameter. */
@@ -628,11 +653,34 @@ static void on_object_info(void *data, uint32_t id,
 		const struct spa_device_object_info *info)
 {
 	struct listener_counts *c = data;
+	if (id < SPA_N_ELEMENTS(c->seen)) {
+		struct object_record *r = &c->seen[id];
+		if (info == NULL) {
+			r->present = false;
+		} else {
+			uint32_t i;
+			r->present = true;
+			snprintf(r->factory, sizeof(r->factory), "%s",
+					info->factory_name ? info->factory_name : "");
+			snprintf(r->type, sizeof(r->type), "%s",
+					info->type ? info->type : "");
+			r->n_props = 0;
+			if (info->props) {
+				for (i = 0; i < info->props->n_items &&
+						i < SPA_N_ELEMENTS(r->keys); i++) {
+					snprintf(r->keys[i], sizeof(r->keys[i]), "%s",
+							info->props->items[i].key);
+					snprintf(r->values[i], sizeof(r->values[i]), "%s",
+							info->props->items[i].value);
+					r->n_props++;
+				}
+			}
+		}
+	}
 	if (info == NULL)
 		c->removed++;
 	else
 		c->objects++;
-	(void) id;
 }
 
 static const struct spa_device_events device_events = {
@@ -1171,6 +1219,186 @@ static void test_route_reaches_node(void)
 	check_str("on the primary input", "primary input", node_mix_port_seen);
 }
 
+/* --- the low-latency output -----------------------------------------------
+ *
+ * A configuration with a FAST output mix port gets one more node: the
+ * low-latency sink a VoIP app's call audio asks for. droid.output.low_latency
+ * is the property the call policy and the app's audio router look for, so it
+ * has to be on the object the card announces - not somewhere inside the node
+ * where nobody outside can see it. Like the VoIP and call nodes it carries no
+ * card.profile.device: routing stays the primary stream's job.
+ */
+static void test_fast_node(void)
+{
+	struct spa_handle *handle;
+	struct spa_device *dev = NULL;
+	struct listener_counts counts = { 0 };
+	struct spa_hook listener = { 0 };
+	struct impl *this;
+	const struct object_record *fast;
+	uint8_t buffer[512];
+	struct spa_pod_builder b;
+	struct spa_pod *param;
+
+	printf("\nthe low-latency output\n");
+
+	handle = start_device(TEST_FIXTURE_FAST);
+	checks++;
+	if (handle == NULL) {
+		failures++;
+		printf("  \033[31mFAIL\033[0m a configuration with a FAST mix port would not start\n");
+		return;
+	}
+	printf("  \033[32mok\033[0m   a configuration with a FAST mix port starts\n");
+	this = (struct impl *) handle;
+	spa_handle_get_interface(handle, SPA_TYPE_INTERFACE_Device, (void **) &dev);
+	spa_device_add_listener(dev, &listener, &device_events, &counts);
+
+	check_uint("the six usual nodes plus the fast one", 7, counts.objects);
+	check("the fast mix port is found by its flags", fast_mix_port(this) != NULL);
+	if (fast_mix_port(this))
+		check_str("and it is the one the file calls fast", "fast",
+				fast_mix_port(this)->name);
+
+	fast = &counts.seen[OBJ_FAST_SINK];
+	check("the fast node is announced under its own id", fast->present);
+	check_str("built by the sink factory", "api.droid.pcm", fast->factory);
+	check_str("as a node", SPA_TYPE_INTERFACE_Node, fast->type);
+	check_str("called droid-fast-sink", "droid-fast-sink",
+			object_prop(fast, "node.name"));
+	check_str("described as the low-latency phone", "Phone (Low Latency)",
+			object_prop(fast, "node.description"));
+	check_str("a sink", "Audio/Sink", object_prop(fast, "media.class"));
+	check_str("marked low latency - what the call policy looks for", "true",
+			object_prop(fast, "droid.output.low_latency"));
+	check_str("on the fast mix port", "fast", object_prop(fast, "droid.mix-port"));
+	check_str("with the card's api", DROID_API_NAME,
+			object_prop(fast, "device.api"));
+	check_str("a driver, like the other outputs", "true",
+			object_prop(fast, "node.driver"));
+	check_str("at a session priority nothing picks by accident", "400",
+			object_prop(fast, "priority.session"));
+	check_str("in the format the HAL's fast path takes", "S16LE",
+			object_prop(fast, "audio.format"));
+	check_str("at 48 kHz", "48000", object_prop(fast, "audio.rate"));
+	check_str("in stereo", "2", object_prop(fast, "audio.channels"));
+	check_str("front left and right", "FL,FR",
+			object_prop(fast, "audio.position"));
+	check("routing stays the primary stream's job - no card.profile.device",
+			object_prop(fast, "card.profile.device") == NULL);
+
+	/* The primary sink is not a low-latency one, and must not claim to be:
+	 * a router that picks by the property would move ordinary playback
+	 * onto the fast path. */
+	check("the primary sink carries no low-latency mark",
+			object_prop(&counts.seen[DEV_SINK], "droid.output.low_latency") == NULL);
+
+	/* Off takes all seven away, back on brings all seven - the removal is
+	 * guarded by the same flag test as the emission, so the counts match. */
+	b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+	param = spa_pod_builder_add_object(&b,
+			SPA_TYPE_OBJECT_ParamProfile, SPA_PARAM_Profile,
+			SPA_PARAM_PROFILE_index, SPA_POD_Int(PROFILE_OFF));
+	counts.removed = 0;
+	spa_device_set_param(dev, SPA_PARAM_Profile, 0, param);
+	check_uint("switching off takes all seven away", 7, counts.removed);
+	check("the fast node among them", !counts.seen[OBJ_FAST_SINK].present);
+
+	b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+	param = spa_pod_builder_add_object(&b,
+			SPA_TYPE_OBJECT_ParamProfile, SPA_PARAM_Profile,
+			SPA_PARAM_PROFILE_index, SPA_POD_Int(PROFILE_DEFAULT));
+	counts.objects = 0;
+	spa_device_set_param(dev, SPA_PARAM_Profile, 0, param);
+	check_uint("and switching back brings all seven", 7, counts.objects);
+	check("the fast node again", counts.seen[OBJ_FAST_SINK].present);
+
+	spa_hook_remove(&listener);
+	spa_handle_clear(handle);
+	free(handle);
+
+	/* Regression: without a FAST port nothing changes - six nodes, and no
+	 * seventh removal when the profile goes off. */
+	handle = start_device(TEST_FIXTURE);
+	checks++;
+	if (handle == NULL) {
+		failures++;
+		printf("  \033[31mFAIL\033[0m the plain fixture would not start\n");
+		return;
+	}
+	printf("  \033[32mok\033[0m   the plain fixture still starts\n");
+	memset(&counts, 0, sizeof(counts));
+	spa_handle_get_interface(handle, SPA_TYPE_INTERFACE_Device, (void **) &dev);
+	spa_device_add_listener(dev, &listener, &device_events, &counts);
+	check_uint("a configuration without a FAST port still has six nodes",
+			6, counts.objects);
+	check("and announces no fast node", !counts.seen[OBJ_FAST_SINK].present);
+	check("there is no fast mix port to find",
+			fast_mix_port((struct impl *) handle) == NULL);
+
+	b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+	param = spa_pod_builder_add_object(&b,
+			SPA_TYPE_OBJECT_ParamProfile, SPA_PARAM_Profile,
+			SPA_PARAM_PROFILE_index, SPA_POD_Int(PROFILE_OFF));
+	counts.removed = 0;
+	spa_device_set_param(dev, SPA_PARAM_Profile, 0, param);
+	check_uint("and off removes six, not seven", 6, counts.removed);
+
+	spa_hook_remove(&listener);
+	spa_handle_clear(handle);
+	free(handle);
+}
+
+/* Which mix port counts as fast is a decision about flags, not names: FAST
+ * but not PRIMARY (the primary sink is not a low-latency one), and an output
+ * only. Built by hand because no vendor file would label a port "fast
+ * primary" - the refusal still has to work when one does. */
+static void test_fast_mix_port_flags(void)
+{
+	struct impl *this = fresh_impl();
+	dm_config_module module;
+	dm_config_port primary, fast, both;
+	dm_config_port *found;
+
+	printf("\nwhich mix port counts as fast\n");
+
+	memset(&module, 0, sizeof(module));
+	memset(&primary, 0, sizeof(primary));
+	memset(&fast, 0, sizeof(fast));
+	memset(&both, 0, sizeof(both));
+
+	primary.name = (char *) "primary output";
+	primary.role = DM_CONFIG_ROLE_SOURCE;
+	primary.flags = AUDIO_OUTPUT_FLAG_PRIMARY;
+	fast.name = (char *) "fast";
+	fast.role = DM_CONFIG_ROLE_SOURCE;
+	fast.flags = AUDIO_OUTPUT_FLAG_FAST;
+	both.name = (char *) "fast primary";
+	both.role = DM_CONFIG_ROLE_SOURCE;
+	both.flags = AUDIO_OUTPUT_FLAG_FAST | AUDIO_OUTPUT_FLAG_PRIMARY;
+
+	module.mix_ports = dm_list_new();
+	/* The combined one first: it must be skipped, not taken. */
+	dm_list_push_back(module.mix_ports, &both);
+	dm_list_push_back(module.mix_ports, &primary);
+	dm_list_push_back(module.mix_ports, &fast);
+	this->module = &module;
+
+	found = fast_mix_port(this);
+	check("a port that is FAST and PRIMARY is not the fast one", found != NULL);
+	if (found)
+		check_str("the plain FAST port is taken instead", "fast", found->name);
+
+	fast.role = DM_CONFIG_ROLE_SINK;
+	check("an input port never counts, whatever its flags",
+			fast_mix_port(this) == NULL);
+	fast.role = DM_CONFIG_ROLE_SOURCE;
+
+	dm_list_free(module.mix_ports, NULL);
+	this->module = NULL;
+	check("no module, no fast port", fast_mix_port(this) == NULL);
+}
+
 int main(void)
 {
 	test_route_description();
@@ -1183,6 +1411,8 @@ int main(void)
 	test_route_priority();
 	test_route_props();
 	test_route_reaches_node();
+	test_fast_node();
+	test_fast_mix_port_flags();
 	printf("\n  %d checks, %d failed\n", checks, failures);
 	return failures == 0 ? 0 : 1;
 }

@@ -22,6 +22,10 @@
 #include <spa/support/loop.h>
 #include <spa/support/system.h>
 
+#ifndef TEST_FIXTURE_FAST
+#define TEST_FIXTURE_FAST "tests/audio-policy-fast.xml"
+#endif
+
 #include "hal-stub.h"
 
 /* Two things the node does that cannot fail on a desk but do fail on a phone:
@@ -289,6 +293,12 @@ static struct spa_support support[] = {
 
 static dm_config_device *fixture_config;
 static dm_config_module *fixture_module;
+
+/* The same, with a FAST output mix port. The HAL stub hands this module out
+ * when a test opens the low-latency sink: pa_droid_open_output_stream looks
+ * the mix port up in the module the HAL owns, not the node's own copy. */
+static dm_config_device *fast_config;
+static dm_config_module *fast_module;
 
 /* Every test starts from the same place: an empty stub, an empty log, and a
  * HAL that hands out the fixture's module. That module is parsed separately
@@ -1255,11 +1265,38 @@ static struct {
 	uint32_t last_param_id;
 	struct spa_pod *last_param;
 	uint8_t store[2048];
+	/* The props of the last node info, copied while the callback runs:
+	 * the dict lives on the emitter's stack. This is where the graph
+	 * learns droid.output.low_latency, so it is worth reading back. */
+	unsigned n_props;
+	char prop_keys[8][48];
+	char prop_values[8][64];
 } emitted;
 
 static void on_info(void *data, const struct spa_node_info *info)
 {
+	unsigned i;
 	emitted.infos++;
+	emitted.n_props = 0;
+	if (info->props) {
+		for (i = 0; i < info->props->n_items &&
+				i < SPA_N_ELEMENTS(emitted.prop_keys); i++) {
+			snprintf(emitted.prop_keys[i], sizeof(emitted.prop_keys[i]),
+					"%s", info->props->items[i].key);
+			snprintf(emitted.prop_values[i], sizeof(emitted.prop_values[i]),
+					"%s", info->props->items[i].value);
+			emitted.n_props++;
+		}
+	}
+}
+
+static const char *emitted_prop(const char *key)
+{
+	unsigned i;
+	for (i = 0; i < emitted.n_props; i++)
+		if (spa_streq(emitted.prop_keys[i], key))
+			return emitted.prop_values[i];
+	return NULL;
 }
 
 static void on_port_info(void *data, enum spa_direction dir, uint32_t id,
@@ -2953,6 +2990,100 @@ static void test_more_params(void)
 	free_node(this);
 }
 
+/* ------------------------------------------------- the low-latency output */
+
+/* A sink on the FAST mix port is a low-latency one, and says so where the
+ * graph can read it: droid.output.low_latency in the node info. The property
+ * is what the call policy and a VoIP app's audio router pick by, and the
+ * flags - not the port's name - are what makes it true. The HAL must be
+ * opened on the same port: a low-latency label on a stream that goes through
+ * the primary mixer would be a lie with a buffer attached. */
+static void test_fast_output(void)
+{
+	struct impl *this;
+	struct spa_hook listener = { 0 };
+	struct spa_dict_item items[] = {
+		SPA_DICT_ITEM_INIT("droid.config", TEST_FIXTURE_FAST),
+		SPA_DICT_ITEM_INIT("droid.mix-port", "fast"),
+	};
+	struct spa_dict d = SPA_DICT_INIT(items, SPA_N_ELEMENTS(items));
+
+	section("the low-latency output");
+	reset_all();
+	hal_stub.enabled_module = fast_module;
+	/* Not the primary stream: opening it must not route (the HAL asserts
+	 * on set_route for a non-primary port), and a route request afterwards
+	 * is accepted but left to the primary one. */
+	hal_stub.is_primary = false;
+	hal_stub.route_calls = 0;
+	this = make_node(false, &d);
+	if (!check("the node is there", this != NULL))
+		return;
+	check_str("on the mix port it was given", "fast", this->mix_port_name);
+	check("the FAST flag makes it a low-latency sink", this->low_latency);
+
+	memset(&emitted, 0, sizeof(emitted));
+	spa_node_add_listener(&this->node, &listener, &node_events, NULL);
+	check_str("it tells the graph it is low latency", "true",
+			emitted_prop("droid.output.low_latency"));
+	check_str("and on which mix port", "fast", emitted_prop("droid.mix-port"));
+	check_str("a sink, not a source", "Audio/Sink", emitted_prop("media.class"));
+
+	negotiate(this, 48000, 2);
+	check_int("the stream opens", 0, hal_open(this));
+	check_int("one output stream", 1, hal_stub.output_opens);
+	check_str("opened on the fast mix port", "fast", hal_stub.last_output_mix_port);
+	check("the HAL is told FAST - the low-latency path",
+			(hal_stub.output_flags & AUDIO_OUTPUT_FLAG_FAST) != 0);
+	check("and not PRIMARY - that is the main stream's",
+			(hal_stub.output_flags & AUDIO_OUTPUT_FLAG_PRIMARY) == 0);
+	check_int("opening it does not route - the primary's job", 0, hal_stub.route_calls);
+	check_int("a route request is accepted", 0, apply_route(this, "output-speaker"));
+	check_int("but still leaves routing to the primary", 0, hal_stub.route_calls);
+	hal_close(this);
+	spa_hook_remove(&listener);
+	free_node(this);
+
+	/* The primary output is not a low-latency one: no property, and the
+	 * HAL opens it with PRIMARY, not FAST. A router that picks by the
+	 * property would otherwise move ordinary playback onto the fast
+	 * path. */
+	reset_all();
+	this = make_node(false, playback_info());
+	if (!check("the primary node is there", this != NULL))
+		return;
+	check("the primary output is not low latency", !this->low_latency);
+	memset(&emitted, 0, sizeof(emitted));
+	spa_node_add_listener(&this->node, &listener, &node_events, NULL);
+	check_str("a sink", "Audio/Sink", emitted_prop("media.class"));
+	check("and it does not claim to be",
+			emitted_prop("droid.output.low_latency") == NULL);
+	negotiate(this, 48000, 2);
+	check_int("it opens", 0, hal_open(this));
+	check("the HAL is told PRIMARY",
+			(hal_stub.output_flags & AUDIO_OUTPUT_FLAG_PRIMARY) != 0);
+	check("and not FAST", (hal_stub.output_flags & AUDIO_OUTPUT_FLAG_FAST) == 0);
+	hal_close(this);
+	spa_hook_remove(&listener);
+	free_node(this);
+
+	/* Capture is never a low-latency sink, even on a configuration that
+	 * has a FAST output port. */
+	reset_all();
+	hal_stub.enabled_module = fast_module;
+	this = make_node(true, &d);
+	if (!check("a source on the same configuration comes up", this != NULL))
+		return;
+	check("but it is not low latency", !this->low_latency);
+	memset(&emitted, 0, sizeof(emitted));
+	spa_node_add_listener(&this->node, &listener, &node_events, NULL);
+	check_str("a source", "Audio/Source", emitted_prop("media.class"));
+	check("and says nothing about low latency",
+			emitted_prop("droid.output.low_latency") == NULL);
+	spa_hook_remove(&listener);
+	free_node(this);
+}
+
 int main(void)
 {
 	/* The configuration parser announces every file it reads on stderr, and
@@ -2971,6 +3102,12 @@ int main(void)
 		printf("  \033[31mFAIL\033[0m the fixture does not parse\n");
 		return 1;
 	}
+	fast_config = pa_parse_droid_audio_config(TEST_FIXTURE_FAST);
+	if (!fast_config ||
+	    !(fast_module = dm_config_find_module(fast_config, "primary"))) {
+		printf("  \033[31mFAIL\033[0m the fast fixture does not parse\n");
+		return 1;
+	}
 	reset_all();
 
 	test_factories();
@@ -2984,6 +3121,7 @@ int main(void)
 	test_hal_open_failures();
 	test_hal_open_capture();
 	test_hal_open_capture_ports();
+	test_fast_output();
 	test_route_names();
 	test_apply_route();
 	test_bluetooth_reopen();

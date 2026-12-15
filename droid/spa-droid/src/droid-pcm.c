@@ -119,6 +119,7 @@ struct impl {
 	pa_droid_hw_module *hw;
 	pa_droid_stream *stream;
 	char mix_port_name[64];
+	bool low_latency;           /* mix port is FAST (not PRIMARY): a low-latency sink */
 	audio_devices_t input_device;
 	char input_port_name[64];   /* empty = look the port up by device type */
 	char audio_source[32];      /* Android audio source, e.g. "mic" */
@@ -502,7 +503,13 @@ static int hal_open_output(struct impl *this)
 	/* ONLY on the primary stream: pa_droid_stream_set_route() checks this
 	 * with an assertion and aborts the whole process if you try it on another
 	 * mix port (voip_rx, for instance). Routing applies to all open streams
-	 * anyway - the primary one sets it. */
+	 * anyway - the primary one sets it.
+	 * Known inherited side effect (voip/call too, not new here): the vendored
+	 * pa_droid_open_output_stream re-routes an already-open PRIMARY stream to
+	 * this open's dev. A non-primary node has no card.profile.device, so dev
+	 * falls back to the default output (Speaker) - opening it while the primary
+	 * is on Earpiece/BT SCO yanks the primary to Speaker. A follow-up could
+	 * resolve dev to the primary's active route for non-primary opens. */
 	if (!pa_droid_stream_is_primary(this->stream))
 		DIAG(this, "not the primary stream - the primary one does the routing");
 	else if (pa_droid_stream_set_route(this->stream, dev) < 0)
@@ -1042,7 +1049,7 @@ static void emit_node_info(struct impl *this, bool full)
 	uint64_t old = full ? this->info.change_mask : 0;
 	/* props MUST be set: libpipewire-module-adapter passes info->props on to
 	 * pw_properties_update unchecked - NULL segfaults there. */
-	struct spa_dict_item items[4];
+	struct spa_dict_item items[6];
 	uint32_t n = 0;
 
 	/* "droid-hal" is the identifier PulseAudio's droid module uses.
@@ -1051,6 +1058,8 @@ static void emit_node_info(struct impl *this, bool full)
 	items[n++] = SPA_DICT_ITEM_INIT("media.class",
 			this->capture ? "Audio/Source" : "Audio/Sink");
 	items[n++] = SPA_DICT_ITEM_INIT("droid.mix-port", this->mix_port_name);
+	if (this->low_latency)
+		items[n++] = SPA_DICT_ITEM_INIT("droid.output.low_latency", "true");
 	/* Read back by whoever set it: what the HAL took, not what was asked. */
 	if (this->uplink_mute_state[0])
 		items[n++] = SPA_DICT_ITEM_INIT("droid.uplink-mute",
@@ -1812,6 +1821,15 @@ static int impl_init(const struct spa_handle_factory *factory,
 	if (!(this->module = dm_config_find_module(this->config, "primary"))) {
 		res = -ENOENT;
 		goto error;
+	}
+
+	/* A FAST (not PRIMARY) output mix port makes this a low-latency sink;
+	 * the flags are authoritative, not the port's name. Capture is never one.
+	 * Re-exposed in emit_node_info as droid.output.low_latency. */
+	if (!this->capture) {
+		dm_config_port *m = dm_config_find_mix_port(this->module, this->mix_port_name);
+		this->low_latency = m && (m->flags & AUDIO_OUTPUT_FLAG_FAST) &&
+			!(m->flags & AUDIO_OUTPUT_FLAG_PRIMARY);
 	}
 
 	/* Load the HAL module now, while the process is still young.
