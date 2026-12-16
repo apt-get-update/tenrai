@@ -889,6 +889,19 @@ static void test_device_lifecycle(const char *fixture)
 		spa_device_set_param(dev, SPA_PARAM_Route, 0, param);
 		check_str("a route can be chosen", "output-earpiece",
 				this->routes[this->active[DEV_SINK]].pa_name);
+		/* WirePlumber's own choice comes without save; an app's (pactl)
+		 * with save = true, and the card must say which it was: the call
+		 * policy lets the app's choice win. */
+		check_uint("WirePlumber's choice is not reported as one to keep", 0,
+				this->route_save[DEV_SINK] ? 1 : 0);
+		b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+		param = spa_pod_builder_add_object(&b,
+				SPA_TYPE_OBJECT_ParamRoute, SPA_PARAM_Route,
+				SPA_PARAM_ROUTE_index, SPA_POD_Int(earpiece),
+				SPA_PARAM_ROUTE_device, SPA_POD_Int(DEV_SINK),
+				SPA_PARAM_ROUTE_save, SPA_POD_Bool(true));
+		spa_device_set_param(dev, SPA_PARAM_Route, 0, param);
+		check_uint("an app's choice is", 1, this->route_save[DEV_SINK] ? 1 : 0);
 
 		/* A route belongs to one direction. Setting an output as the
 		 * microphone must be refused, not obeyed. */

@@ -35,6 +35,7 @@ bt_volume() {
 cleanup() {
   pkill -P $$ 2>/dev/null; kill $WD $CAT $WP $PW 2>/dev/null; sleep 1
   XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user unmask --runtime pulseaudio
+  XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user start tenrai-pipewire tenrai-wireplumber
   XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user start pulseaudio
   # ngfd hands its levels over only when it starts: give them back to PulseAudio.
   case $MODE in levels|sounds) XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart ngfd;; esac
@@ -44,7 +45,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 # Masked until the end: an alarm starts the user session again, and with it PulseAudio.
 XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user mask --runtime pulseaudio
-XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop pulseaudio; sleep 1
+XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop pulseaudio tenrai-wireplumber tenrai-pipewire; sleep 1
 # The AIDL HAL serves one client: restart it, as pulseaudio.service does.
 setprop ctl.stop vendor.audio-hal-aidl; setprop ctl.start vendor.audio-hal-aidl; sleep 1
 ( sleep ${WATCHDOG:-30}; echo "watchdog: stop"; kill $$ ) & WD=$!
@@ -132,6 +133,11 @@ elif [ "$1" = voip ]; then
 	z Communication 1 -r > /dev/null & REC=$!
 	sleep 4; echo "in the call: $(card) | mode $(mode)"
 	pw-link -l | grep -E "loopback.sink.role.(communication|multimedia)" | head -6
+	# The app's speaker button (a port set through pulse) wins in its call.
+	PIPEWIRE_DEBUG=3 pipewire-pulse > pp.log 2>&1 & sleep 2
+	PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native pactl info | grep -E "Server Name|Default Sink"
+	PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native pactl set-sink-port droid-sink output-speaker; sleep 3
+	echo "app's route: $(card) (output-speaker wanted)"
 	kill $CAT $REC; sleep 4; echo "after: $(card) | mode $(mode)"
 	kill $M; sleep 1
 	grep -E "voice communication|audio source" pw.log | tail -4

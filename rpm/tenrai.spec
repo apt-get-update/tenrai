@@ -57,6 +57,19 @@ for s in 86 108 128 172; do
 done
 install -Dm644 $R/droid/spa-droid/NOTICE %{buildroot}%{_datadir}/licenses/%{name}/NOTICE
 
+%post
+# A first install: PipeWire for every user. Only the drop-in, as the user, so
+# it is theirs; the trigger below, which runs next, switches them. An upgrade
+# keeps their choice.
+if [ "$1" -eq 1 ]; then
+	for h in /home/*; do
+		[ -d "$h/.config" ] || continue
+		u=$(stat -c %U "$h")
+		[ "$u" = root ] && continue
+		su -s /bin/sh "$u" -c 'd="$HOME/.config/systemd/user/pulseaudio.service.d"; mkdir -p "$d" && ln -sf /usr/share/tenrai/90-tenrai.conf "$d/90-tenrai.conf"' >/dev/null 2>&1 || :
+	done
+fi
+
 %preun
 # Removed while switched: PulseAudio must come back (Sailfish has one user).
 if [ $1 -eq 0 ]; then rm -f /home/*/.config/systemd/user/pulseaudio.service.d/90-tenrai.conf; fi

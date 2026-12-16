@@ -134,11 +134,46 @@ function mediaRoutes ()
   return SPEAKER, MIC
 end
 
+-- The route an app chose in its call (its speaker or microphone button: a
+-- port set through pipewire-pulse), as Android's setCommunicationDevice: it
+-- wins until the call ends, while the card has it.
+appOut, appMic = nil, nil
+-- The routes this policy last selected: a Route that differs from them was
+-- set by someone else.
+lastOut, lastMic = nil, nil
+
+function available (name)
+  local card = droidCard ()
+  if card then
+    for p in card:iterate_params ("EnumRoute") do
+      local route = cutils.parseParam (p, "EnumRoute")
+      if route and route.name == name then
+        return route.available ~= "no"
+      end
+    end
+  end
+  return false
+end
+
+-- The microphone that goes with an output the app chose.
+function micFor (out)
+  return (out == SCO and SCO_MIC) or (out == HEADSET and HEADSET_MIC) or MIC
+end
+
 function wantedRoutes ()
   if mode == "normal" then
     return mediaRoutes ()
   end
-  return callRoutes ()
+  local out, mic = callRoutes ()
+  if mode == "voip" then
+    if appOut and available (appOut) then
+      out, mic = appOut, micFor (appOut)
+    end
+    if appMic and available (appMic) then
+      mic = appMic
+    end
+  end
+  return out, mic
 end
 
 function wantedProfile (dev)
@@ -240,6 +275,9 @@ function update (settled)
     return
   end
   log:info (string.format ("tenrai: %s%s", new_mode, new_alert and ", alert" or ""))
+  if new_mode ~= mode then
+    appOut, appMic = nil, nil  -- an app's choice lasts its call
+  end
   mode, alert = new_mode, new_alert
   local m = metadata ()
   if m then
@@ -301,7 +339,41 @@ SimpleEventHook {
       end
     end
     log:info (dev, string.format ("tenrai: routes %s, %s", out, mic))
+    lastOut, lastMic = out, mic
     event:set_data ("selected-routes", selected)
+  end
+}:register ()
+
+-- An app in a call sets a port (pipewire-pulse sets the Route with save =
+-- true; WirePlumber's own routes have save = false): keep its choice. A
+-- volume change on the route is saved too, but on the route already there.
+SimpleEventHook {
+  name = "tenrai/app-route",
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "=", "device-params-changed" },
+      Constraint { "event.subject.param-id", "=", "Route" },
+    },
+  },
+  execute = function (event)
+    local dev = event:get_subject ()
+    if mode ~= "voip" or dev.properties ["device.api"] ~= "droid-hal" then
+      return
+    end
+    local changed = false
+    for p in dev:iterate_params ("Route") do
+      local route = cutils.parseParam (p, "Route")
+      local name = route and route.save and route.name
+      if name and name:find ("^output%-") and name ~= lastOut and name ~= appOut then
+        appOut, changed = name, true
+      elseif name and name:find ("^input%-") and name ~= lastMic and name ~= appMic then
+        appMic, changed = name, true
+      end
+    end
+    if changed then
+      log:info (string.format ("tenrai: the app's route %s, %s", appOut, appMic))
+      reselect ()
+    end
   end
 }:register ()
 

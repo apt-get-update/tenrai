@@ -117,6 +117,10 @@ struct impl {
 	struct route routes[MAX_ROUTES];
 	uint32_t n_routes;
 	uint32_t active[N_DEVICES];   /* index into routes[], SPA_ID_INVALID = none */
+	/* The active route's save flag, as it was set: true from a user or an
+	 * app (pipewire-pulse), false from WirePlumber's own choice. The policy
+	 * tells them apart by it, as on PipeWire's ALSA cards. */
+	bool route_save[N_DEVICES];
 
 	uint32_t profile;
 	bool profile_save;         /* was this a deliberate choice? */
@@ -847,7 +851,7 @@ next:
 			goto next;
 		spa_pod_builder_push_object(&b, &f, SPA_TYPE_OBJECT_ParamRoute, id);
 		build_route_body(this, &b, &this->routes[idx], idx, true);
-		spa_pod_builder_add(&b, SPA_PARAM_ROUTE_save, SPA_POD_Bool(true), 0);
+		spa_pod_builder_add(&b, SPA_PARAM_ROUTE_save, SPA_POD_Bool(this->route_save[dev]), 0);
 		result.param = spa_pod_builder_pop(&b, &f);
 		break;
 	}
@@ -1009,17 +1013,24 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags,
 	case SPA_PARAM_Route:
 	{
 		uint32_t index, device = 0;
+		bool save = false;
 		struct spa_pod *props = NULL;
+		int res;
 		if (param == NULL)
 			return -EINVAL;
 		if (spa_pod_parse_object(param, SPA_TYPE_OBJECT_ParamRoute, NULL,
 					SPA_PARAM_ROUTE_index, SPA_POD_Int(&index),
 					SPA_PARAM_ROUTE_device, SPA_POD_OPT_Int(&device),
-					SPA_PARAM_ROUTE_props, SPA_POD_OPT_Pod(&props)) < 0)
+					SPA_PARAM_ROUTE_props, SPA_POD_OPT_Pod(&props),
+					SPA_PARAM_ROUTE_save, SPA_POD_OPT_Bool(&save)) < 0)
 			return -EINVAL;
 		if (props != NULL)
 			apply_route_props(this, device, props);
-		return set_route(this, index, device);
+		if (device < N_DEVICES)
+			this->route_save[device] = save;
+		if ((res = set_route(this, index, device)) < 0 && device < N_DEVICES)
+			this->route_save[device] = false;
+		return res;
 	}
 	default:
 		return -ENOENT;
@@ -1155,6 +1166,7 @@ static int impl_init(const struct spa_handle_factory *factory,
 	for (i = 0; i < N_DEVICES; i++) {
 		uint32_t c;
 		this->active[i] = default_route(this, i);
+		this->route_save[i] = false;
 		/* Full volume until somebody says otherwise - the same starting
 		 * point PulseAudio uses for a card it has never seen. */
 		this->volume[i] = 1.0f;

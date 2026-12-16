@@ -34,16 +34,16 @@ test/run.sh       # PulseAudio off, a sound on the speaker, PulseAudio on
 
 == Install and switch
 
-From the https://github.com/apt-get-update/tenrai/releases/latest[release]: unpack `tenrai-0.2.4.tar`, then `devel-su pkcon install-local *.rpm` and `tenrai-switch pipewire`. Or build it:
+From the https://github.com/apt-get-update/tenrai/releases/latest[release]: unpack `tenrai-0.2.4.tar`, then `devel-su pkcon install-local *.rpm`: a first install switches to PipeWire. Or build it:
 
 [source,sh]
 ----
 pipewire/build.sh                             # pipewire/RPMS: PipeWire with rpm/*.patch (sfdk)
 ./package.sh                                  # RPMS/tenrai-*.rpm (needs the pipewire and wireplumber RPMs)
-devel-su pkcon install-local tenrai-*.rpm     # on the phone: nothing changes yet
-tenrai-switch pipewire                        # PipeWire takes PulseAudio's place, kept across reboots;
-                                              # a PipeWire upgrade restarts it by itself
-tenrai-switch pulseaudio                      # back
+devel-su pkcon install-local tenrai-*.rpm     # on the phone: a first install switches to PipeWire,
+                                              # an upgrade keeps the choice
+tenrai-switch pulseaudio                      # back, kept across reboots
+tenrai-switch pipewire                        # PipeWire again; a PipeWire upgrade restarts it by itself
 ----
 
 The same switch in Settings → Sounds, as a "Sound server" row under the volume: Patchmanager → "Tenrai: sound server in Sounds" → apply (the patch comes with the package).
