@@ -12,11 +12,13 @@ MODE=$1
 [ "$MODE" = levels ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = sounds ] && WATCHDOG=${WATCHDOG:-60}
 [ "$MODE" = keepalive ] && WATCHDOG=${WATCHDOG:-220}
+[ "$MODE" = voip ] && WATCHDOG=${WATCHDOG:-40}
 mkdir -p spa/droid lib && cp libspa-droid.so spa/droid/ && cp libwireplumber-module-sailfish.so lib/
 export WIREPLUMBER_MODULE_DIR=$HOME/tenrai-dl/lib:/usr/lib64/wireplumber-0.5
 T=$(mktemp -d)
 export XDG_RUNTIME_DIR=$T XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$HOME/tenrai-dl/cfg
-export SPA_PLUGIN_DIR=/usr/lib64/spa-0.2:$HOME/tenrai-dl/spa
+# The plugin under test first: the installed one has the same name.
+export SPA_PLUGIN_DIR=$HOME/tenrai-dl/spa:/usr/lib64/spa-0.2
 export XDG_DATA_HOME=$HOME/tenrai-dl/data
 # As Jolla's pulseaudio.service: the vendor namespace lets the HAL find libaudiohal.
 export HYBRIS_USE_VENDOR_NAMESPACE=yes LD_BIND_NOW=1
@@ -48,7 +50,7 @@ setprop ctl.stop vendor.audio-hal-aidl; setprop ctl.start vendor.audio-hal-aidl;
 ( sleep ${WATCHDOG:-30}; echo "watchdog: stop"; kill $$ ) & WD=$!
 PIPEWIRE_DEBUG=3 pipewire > pw.log 2>&1 & PW=$!
 sleep 1.5
-WIREPLUMBER_DEBUG=2,m-sailfish:5 wireplumber ${WP_PROFILE:+-p $WP_PROFILE} > wp.log 2>&1 & WP=$!
+WIREPLUMBER_DEBUG=2,m-sailfish:5,s-tenrai:4 wireplumber ${WP_PROFILE:+-p $WP_PROFILE} > wp.log 2>&1 & WP=$!
 sleep 2.5
 if [ "$1" = bt ]; then
 	# The A2DP link moves to PipeWire; then PipeWire sets the volume and we read it back from bluez.
@@ -112,6 +114,28 @@ elif [ "$1" = pause ]; then
 	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28; do sleep 2; echo "$(date +%T) player: $(status) | pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"; done
 	pkill -f /usr/bin/jolla-mediaplayer; rm -f "$F"
 	grep -E "m-sailfish.*(ohmd|cork|media|stream|limit)" wp.log | grep -v uncorked | sed 's/.*module-sailfish.c:[0-9]*:[a-z_]*: <[^>]*> //' | head -30
+elif [ "$1" = voip ]; then
+	# Silent (zeros): an app's call. A stream with the role Communication must
+	# take the card to "communication" (the HAL's VoIP mode) on the earpiece, the
+	# microphone to the source "voice communication", the music's role node must
+	# be corked; after the call, back to "default" on the speaker.
+	C=$(pw-cli ls Device | awk '/^\tid /{id=$2} /device.api = "droid-hal"/{print id+0; exit}')
+	card() { echo "$(pw-cli e "$C" Profile | grep -m1 -o 'String "[^"]*"') |$(pw-cli e "$C" Route | grep -o 'String "[a-z]*-[a-z_]*"' | sort -u | tr '\n' ' ')"; }
+	mode() { pw-metadata -n tenrai 0 mode 2>/dev/null | sed -n "s/.*value:'\([^']*\)'.*/\1/p"; }
+	z() { exec pw-cat --raw --format s16 --rate 48000 --channels "$2" -P "{ media.role = \"$1\" }" "$3" - ; }
+	sleep 3; echo "before: $(card) | mode $(mode)"
+	# What module-sailfish hands the policy: the call and the jack must be there.
+	echo "metadata: $(pw-metadata -n tenrai 0 2>/dev/null | sed -n "s/.*key:'\([^']*\)' value:'\([^']*\)'.*/\1=\2/p" | tr '\n' ' ')"
+	z Multimedia 2 -p < /dev/zero & M=$!
+	sleep 2
+	z Communication 1 -p < /dev/zero & CAT=$!
+	z Communication 1 -r > /dev/null & REC=$!
+	sleep 4; echo "in the call: $(card) | mode $(mode)"
+	pw-link -l | grep -E "loopback.sink.role.(communication|multimedia)" | head -6
+	kill $CAT $REC; sleep 4; echo "after: $(card) | mode $(mode)"
+	kill $M; sleep 1
+	grep -E "voice communication|audio source" pw.log | tail -4
+	grep -E "tenrai: |policy: |pausing|playing" wp.log | sed 's/.*\] //' | tail -12
 elif [ "$1" = route ]; then
 	# Silent: ohmd's routes land on the droid card (profile, active routes); with CALL=1
 	# a phone call within 60 s should move them to the earpiece and back; with JACK=1

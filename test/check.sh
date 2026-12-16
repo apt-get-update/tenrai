@@ -4,7 +4,7 @@
 # test/check.sh check:
 #   tools        the tools `test` needs are installed
 #   scripts      shellcheck on the shell scripts
-#   lua          luacheck on droid.lua (WirePlumber's API names are globals)
+#   lua          luacheck on droid.lua and policy.lua (WirePlumber's API names are globals)
 #   spa-json     the PipeWire/WirePlumber config files parse
 # test/check.sh test:
 #   gcc          our C with -Wall and -fanalyzer, native build (host PipeWire =
@@ -86,8 +86,8 @@ if [ "$M" = check ]; then
 	if have luacheck; then
 		luacheck --no-color --formatter plain --allow-defined-top --no-unused-args \
 			--globals Log Core Constraint Interest EventInterest Feature Pod SimpleEventHook \
-			SpaDevice Node ObjectManager Json Conf Settings \
-			-- droid/wireplumber/droid.lua > "$L/luacheck.log" 2>&1
+			SpaDevice Node ObjectManager Json Conf Settings Plugin Properties \
+			-- droid/wireplumber/droid.lua sailfish/policy.lua > "$L/luacheck.log" 2>&1
 		if [ $? -le 2 ]; then strip < "$L/luacheck.log" >> "$A"
 		else notrun luacheck "$L/luacheck.log"; fi
 	fi

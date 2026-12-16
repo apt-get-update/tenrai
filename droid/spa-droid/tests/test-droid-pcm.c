@@ -1195,6 +1195,51 @@ static void test_audio_source_after_call(void)
 	free_node(this);
 }
 
+static void test_audio_source_voip(void)
+{
+	struct impl *this;
+
+	section("the microphone during a VoIP call");
+	reset_all();
+	this = make_node(true, playback_info());
+	if (!check("the node is there", this != NULL))
+		return;
+	negotiate(this, 48000, 2);
+	hal_open(this);
+	hal_stub.reconfigure_calls = 0;
+	hal_stub.last_audio_source[0] = '\0';
+
+	check_int("a VoIP call is accepted", 0, apply_mode(this, "communication"));
+	check_int("the capture stream is set up again", 1, hal_stub.reconfigure_calls);
+	check_str("with the source the HAL runs its echo canceller for",
+			"voice communication", hal_stub.last_audio_source);
+	apply_mode(this, "communication");
+	check_int("the same mode twice reopens nothing", 1, hal_stub.reconfigure_calls);
+
+	check_int("the VoIP call ends", 0, apply_mode(this, "normal"));
+	check_int("the stream is set up once more", 2, hal_stub.reconfigure_calls);
+	check_str("back on the configured source", "mic", hal_stub.last_audio_source);
+
+	apply_mode(this, "call");
+	check_int("a phone call still leaves the source to the HAL", 2,
+			hal_stub.reconfigure_calls);
+	check_str("and so the source stays as it was", "mic", hal_stub.last_audio_source);
+	apply_mode(this, "normal");
+	hal_close(this);
+
+	/* A stream opened in the middle of a VoIP call gets the right source
+	 * straight away, not only one that is already open. */
+	apply_mode(this, "communication");
+	hal_stub.last_audio_source[0] = '\0';
+	hal_open(this);
+	check_str("a stream opened during a VoIP call records from it too",
+			"voice communication", hal_stub.last_audio_source);
+	apply_mode(this, "normal");
+	check_str("and goes back when it ends", "mic", hal_stub.last_audio_source);
+	hal_close(this);
+	free_node(this);
+}
+
 static void test_voice_volume(void)
 {
 	struct impl *this;
@@ -3168,6 +3213,7 @@ int main(void)
 	test_apply_mode();
 	test_apply_mode_details();
 	test_audio_source_after_call();
+	test_audio_source_voip();
 	test_audio_source_under_a_running_reader();
 	test_voice_volume();
 	test_listener_and_params();

@@ -51,8 +51,9 @@ function forwardProfile (dev)
       if profile.name == "voicecall" then
         mode = "call"
       elseif profile.name == "communication" then
-        -- AUDIO_MODE_IN_COMMUNICATION: this makes the HAL turn on its echo
-        -- cancellation. Meant for VoIP.
+        -- AUDIO_MODE_IN_COMMUNICATION, meant for VoIP: the capture node
+        -- switches to the audio source "voice communication", the one the
+        -- HAL runs its echo cancellation for.
         mode = "communication"
       end
       if last_mode ~= mode then

@@ -36,6 +36,7 @@ install -Dm755 $R/build/droid/libspa-droid.so %{buildroot}%{_libdir}/spa-0.2/dro
 install -Dm755 $R/build/sailfish/libwireplumber-module-sailfish.so %{buildroot}%{_libdir}/wireplumber-0.5/libwireplumber-module-sailfish.so
 aarch64-linux-gnu-strip --strip-unneeded %{buildroot}%{_libdir}/spa-0.2/droid/*.so %{buildroot}%{_libdir}/wireplumber-0.5/*.so
 install -Dm644 $R/droid/wireplumber/droid.lua %{buildroot}%{_datadir}/wireplumber/scripts/monitors/droid.lua
+install -Dm644 $R/sailfish/policy.lua %{buildroot}%{_datadir}/wireplumber/scripts/tenrai/policy.lua
 cp -r $R/dist/pipewire $R/dist/wireplumber %{buildroot}%{_datadir}/
 install -Dm644 -t %{buildroot}%{_userunitdir} $R/dist/systemd/*.service
 install -Dm644 $R/dist/systemd/90-tenrai.conf %{buildroot}%{_datadir}/tenrai/90-tenrai.conf
@@ -74,6 +75,7 @@ done
 %{_libdir}/spa-0.2/droid
 %{_libdir}/wireplumber-0.5/libwireplumber-module-sailfish.so
 %{_datadir}/wireplumber/scripts/monitors/droid.lua
+%{_datadir}/wireplumber/scripts/tenrai
 %{_datadir}/wireplumber/wireplumber.conf.d/40-tenrai.conf
 %{_datadir}/pipewire/pipewire.conf.d/40-tenrai.conf
 %{_datadir}/pipewire/pipewire-pulse.conf.d/40-tenrai.conf

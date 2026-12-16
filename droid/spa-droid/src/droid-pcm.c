@@ -135,6 +135,7 @@ struct impl {
 	char uplink_mute_state[8];  /* "on"/"off"/"failed" - last answer, "" = never asked */
 	bool mode_holds_hal;        /* HAL only kept open for call mode */
 	bool in_call;               /* mode is AUDIO_MODE_IN_CALL */
+	bool voip;                  /* capture: mode is AUDIO_MODE_IN_COMMUNICATION */
 	float voice_volume;         /* the call's level, < 0: none yet; kept for the next call */
 	uint64_t hal_latency_ns;    /* remembered at open time, see latency_ns() */
 	/* HAL persistently refuses to take data. Set by the writer/reader
@@ -221,6 +222,16 @@ static inline uint32_t count_get(uint32_t *counter)
 
 static int apply_route(struct impl *this, const char *route);
 static int apply_mode(struct impl *this, const char *mode);
+
+/* The audio source to give the HAL. During a VoIP call it is "voice
+ * communication", whatever the node was configured with: that is the source
+ * the HAL ties its echo canceller and noise suppressor to - Android's VoIP
+ * apps record from it, and PulseAudio's droid modules override the source the
+ * same way in IN_COMMUNICATION. */
+static const char *audio_source(struct impl *this)
+{
+	return this->voip ? "voice communication" : this->audio_source;
+}
 struct port;
 static void emit_port_info(struct impl *this, struct port *port, bool full);
 static void latency_changed(struct impl *this);
@@ -271,12 +282,12 @@ static int hal_open_input(struct impl *this, const pa_sample_spec *spec,
 	 * and reopens the stream on its own. */
 	if (this->audio_source[0]) {
 		pa_proplist *pl = pa_proplist_new();
-		pa_proplist_sets(pl, EXT_PROP_AUDIO_SOURCE, this->audio_source);
+		pa_proplist_sets(pl, EXT_PROP_AUDIO_SOURCE, audio_source(this));
 		if (!pa_droid_stream_reconfigure_input(this->stream, spec, map, pl))
 			spa_log_warn(this->log, NAME " audio source \"%s\" could not be set",
-					this->audio_source);
+					audio_source(this));
 		else
-			DIAG(this, "audio source: %s", this->audio_source);
+			DIAG(this, "audio source: %s", audio_source(this));
 		pa_proplist_free(pl);
 		/* A warning is enough while there is still a stream to record
 		 * from, on whatever source. Without one, opening has failed. */
@@ -2255,12 +2266,12 @@ static void reapply_audio_source(struct impl *this)
 	}
 
 	pl = pa_proplist_new();
-	pa_proplist_sets(pl, EXT_PROP_AUDIO_SOURCE, this->audio_source);
+	pa_proplist_sets(pl, EXT_PROP_AUDIO_SOURCE, audio_source(this));
 	if (!pa_droid_stream_reconfigure_input(this->stream, &spec, &map, pl))
 		spa_log_warn(this->log, NAME " audio source \"%s\" could not be restored",
-				this->audio_source);
+				audio_source(this));
 	else
-		DIAG(this, "audio source back to %s", this->audio_source);
+		DIAG(this, "audio source back to %s", audio_source(this));
 	pa_proplist_free(pl);
 
 	if (!resume)
@@ -2295,9 +2306,16 @@ static int apply_mode(struct impl *this, const char *mode)
 
 	/* The mode itself is the playback node's business - it holds the primary
 	 * output. The capture node only has to undo what the call did to its
-	 * audio source, see reapply_audio_source(). */
+	 * audio source, see reapply_audio_source(), and record from "voice
+	 * communication" during a VoIP call, see audio_source(). A phone call
+	 * leaves it alone: the HAL takes the source over by itself. */
 	if (this->capture) {
-		if (m == AUDIO_MODE_NORMAL)
+		bool voip = m == AUDIO_MODE_IN_COMMUNICATION;
+		bool changed = voip != this->voip;
+
+		DIAG(this, "capture: audio mode %s", mode);
+		this->voip = voip;
+		if (m == AUDIO_MODE_NORMAL || (voip && changed))
 			reapply_audio_source(this);
 		return 0;
 	}

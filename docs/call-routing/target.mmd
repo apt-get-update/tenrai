@@ -1,0 +1,27 @@
+flowchart TD
+  classDef ok fill:#1b3a2a,stroke:#4caf7d,color:#e8f5e9
+  classDef hw fill:#1b2a3a,stroke:#64b5f6,color:#e3f2fd
+  classDef todo fill:#3a321b,stroke:#e0b050,color:#fff8e1
+  classDef sf fill:#2a2a2a,stroke:#888,color:#ccc
+
+  APP["fa:fa-mobile-screen apps<br/>media.role on each stream"]
+  SF["fa:fa-gears Sailfish services<br/>lipstick · ngfd · oFono · ohmd · mce · App Support"]
+  BR["fa:fa-right-left module-sailfish: the bridge<br/>volume · roles for old apps · call state · pause/resume"]
+  ROLE["fa:fa-layer-group role nodes<br/>duck · cork · priority"]
+  LINK["fa:fa-route linking · default nodes · restore · BT"]
+  HOOK["fa:fa-code Tenrai hooks<br/>HAL mode · call routes · mic gate"]
+  PW["fa:fa-diagram-project PipeWire graph<br/>droid nodes · BT offload nodes"]
+  HAL["fa:fa-microchip spa-droid + HAL<br/>mode · routes · echo cancel · SCO"]
+
+  APP --> ROLE
+  SF --> BR
+  BR --> ROLE
+  BR --> HOOK
+  ROLE --> LINK --> PW
+  HOOK --> HAL
+  PW --> HAL
+
+  class ROLE,LINK,PW ok
+  class BR,HOOK todo
+  class HAL hw
+  class APP,SF sf

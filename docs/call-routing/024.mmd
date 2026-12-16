@@ -1,0 +1,28 @@
+flowchart TD
+  classDef ok fill:#1b3a2a,stroke:#4caf7d,color:#e8f5e9
+  classDef bad fill:#3a1b1b,stroke:#cf6679,color:#ffebee
+  classDef hw fill:#1b2a3a,stroke:#64b5f6,color:#e3f2fd
+
+  EX["fa:fa-mobile-screen Element X (Android)<br/>cap record-voice = aliencall<br/>play music = player"]
+  XM["fa:fa-mobile-screen xmatic (native)<br/>player resource<br/>media.role = phone"]
+  RX["fa:fa-mobile-screen Rustrx (native)<br/>aliencall group<br/>no resource owner"]
+
+  AC{"fa:fa-code-branch alien_call()<br/>!call AND BT card AND<br/>aliencall inputs > 0"}
+  OVR["fa:fa-headphones override media route<br/>to bthfpforalien"]
+  SCO["fa:fa-tower-broadcast set_sco: HFP<br/>silent PLAYBACK on bluez_output"]
+  DROID["fa:fa-microchip droid card<br/>port bluetooth_sco"]
+  HAL["fa:fa-gears HAL owns SCO<br/>MediaTek BTCVSD"]
+  SPK["fa:fa-volume-high voice on phone<br/>speaker / bta2dp"]
+  DEAD["fa:fa-microphone-slash mic = default source<br/>bluez_input prio 2010 (dead)"]
+  EAR["fa:fa-ear-listen earpiece stays speaker<br/>manual port/profile reverted"]
+
+  EX -->|aliencall capture| AC
+  XM -->|player: no aliencall| AC
+  AC -->|true| OVR --> SCO --> DROID --> HAL
+  AC -->|false| SPK
+  XM -.->|records default| DEAD
+  RX -->|ohmd: no owner, no foralien| EAR
+
+  class EX,HAL ok
+  class XM,RX,SPK,DEAD,EAR bad
+  class DROID hw

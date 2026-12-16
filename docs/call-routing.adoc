@@ -1,0 +1,235 @@
+= Tenrai sound plan: a phone on PipeWire
+16/12/2026. What a phone does with sound, and how Tenrai does each part with PipeWire 1.6.12 and WirePlumber 0.5.19 on the JP2601.
+:imagesdir: .
+:docinfo: private
+:toc:
+
+*The direction:* WirePlumber is the audio policy. Apps say *what* they play
+(`media.role`). WirePlumber decides where it goes, what ducks or stops, and which HAL
+mode runs. Sailfish's own services (lipstick, ngfd, ohmd, mce, App Support) talk to it
+through one bridge, `module-sailfish`. The Android HAL owns the hardware: earpiece,
+speaker, jack, modem voice, Bluetooth SCO.
+
+image::call-routing-target.svg[width=640]
+
+.Legend
+[cols="1,3",options="header"]
+|===
+| Colour | Meaning
+| green  | stock PipeWire / WirePlumber, config only
+| amber  | Tenrai code (Lua hook, C module, spa-droid)
+| blue   | hardware, the HAL
+| grey   | Sailfish services, unchanged
+|===
+
+== Layers
+
+[cols="1,3",options="header"]
+|===
+| Layer | Its job
+| Apps | tag streams with a `media.role`; play, record. Nothing else.
+| Sailfish services | lipstick (volume bar, keys), ngfd (event sounds), voicecall + oFono (cellular), ohmd + libresource (legacy apps), mce (proximity, CPU), App Support (Android apps)
+| `module-sailfish` (C) | the Sailfish faces: MainVolume2 (lipstick's volume, its steps, the safe level), StreamRestore1 (ngfd's levels), ohmd's registration and device states, the HAL call volume, keepalive. It writes the `tenrai` metadata for the policy (`call`, `call.route`, `jack`) and follows its `mode` (volume steps, players paused in a call)
+| WirePlumber | stock: role nodes, linking, default nodes, Bluetooth and its SCO offload, restore. Tenrai's `policy.lua`: the HAL mode (card profile), the routes, the headset's call link
+| PipeWire | the graph: droid nodes, bluez nodes, filters; pipewire-pulse gives Sailfish's own streams their roles (`stream.rules`)
+| spa-droid + HAL | mode, routes, voice processing (echo cancel, noise), SCO
+|===
+
+== Roles: the one thing apps must do
+
+Each stream carries `media.role`. WirePlumber's role nodes
+(`media-role-nodes.conf`, `policy.linking.role-based.loopbacks`) put one virtual sink per
+role in front of the droid sink. A stream with no role becomes `Multimedia`
+(`node.stream.default-media-role`).
+
+[cols="2,3,1,2,2",options="header"]
+|===
+| Role | Who | Priority | Over lower roles | Route
+| `Multimedia` | music, video, games, browser | 10 | mix | default sink
+| `Notification` | ngfd event sounds, key tones | 20 | duck | default sink
+| `Navigation` | turn-by-turn voice | 30 | duck | default sink
+| `Ringtone` | incoming call | 40 | cork | speaker (and headset, D5)
+| `Communication`, `Phone` | VoIP and cellular call streams | 50 | cork | earpiece / headset / speaker
+| `Alarm` | clock alarm | 60 | duck | speaker, even with headphones
+| `Emergency` | public warnings | 100 | cork | speaker
+|===
+
+Why this order: a ringtone never covers a call that is already running (a call waiting
+tone is a `Notification`). An alarm still sounds in a call, softly. Duck level
+`linking.role-based.duck-level` = 0.3.
+
+*Old apps keep working.* PipeWire's own `stream.rules` (in pipewire-pulse,
+`dist/pipewire/pipewire-pulse.conf.d/40-tenrai.conf`) give Sailfish's streams their role
+as they are made:
+
+* ngfd's `module-stream-restore.id`: ringtone → `Ringtone`, clock alarm → `Alarm`, cell
+  broadcast → `Emergency`, event and key sounds → `Notification`.
+* App Support stream names: `voice`, `record-voice` → `Communication`, `ring` →
+  `Ringtone`, `alarm` → `Alarm`, `notification` → `Notification`.
+* The roles ngfd and pulse apps set themselves (`notification`, `alarm`, `phone`, `voip`)
+  are in the role nodes' `device.intended-roles`; pipewire-pulse already turns pulse's
+  `phone` into `Communication`.
+
+A new app needs no Sailfish library: `media.role=Communication` on its call streams
+is all. The libresource class is not read: an app that only claims `aliencall` and sets
+no role plays as `Multimedia`.
+
+== Every function, and what does it
+
+[cols="2,3,1,1",options="header"]
+|===
+| Function | How | Kind | Now
+| Music, video | role `Multimedia`, default sink | stock | works
+| Headphones, USB, BT pick the output | default nodes by `priority.session`; `node.restore-default-targets` | stock | works
+| Pause on unplug | BT/USB: `linking.pause-playback` (MPRIS Pause). Jack: a droid route, not a node, so `module-sailfish` pauses on the jack | stock + Tenrai | works (jack)
+| Event sounds duck music | role `Notification`, duck | stock | built
+| Navigation ducks music | role `Navigation`, duck | stock | built
+| Ringtone | role `Ringtone`; route speaker (as Jolla's `twin_speaker_headset`) | stock + Tenrai route hook | works (ngfd)
+| Alarm on the speaker with headphones in | role `Alarm`; `policy.lua` sets `output-speaker` while it runs | Tenrai | built
+| Cellular call | ohmd's call state → profile `voicecall` (`AUDIO_MODE_IN_CALL`); routes by the call screen | `policy.lua` | built (was ohmd)
+| VoIP call | a running `Communication` stream → profile `communication` (`IN_COMMUNICATION`), earpiece first | `policy.lua` | built
+| Echo cancel, noise in calls | the HAL's, by mic source `voice communication` in `communication` | spa-droid | built
+| Speaker toggle in a call | the call screen asks ohmd; `policy.lua` sets `output-speaker` | Tenrai | built (cellular); VoIP: no way to ask yet
+| BT headset in a call | oFono backend links SCO; `bluez5.hw-offload-sco` shows the headset as a node; the HAL route `BT_SCO` carries the sound | stock + `policy.lua` | built
+| Music stops in a call, comes back after | role cork (stops the sound) + `module-sailfish` MPRIS Pause at start and Play at end, only for the players it paused | stock + Tenrai | built
+| Volume keys | the sink's steps, as lipstick knows them; cellular call: the HAL voice volume; VoIP: Jolla's `voip` steps | Tenrai | built
+| Absolute volume over BT | `bluez5.hw-volume` (AVRCP) | stock | works
+| Safe hearing level (EU) | Jolla's steps and listening-time notifier in `module-sailfish`; `channelmix.max-volume` as a hard cap | Tenrai + stock | works
+| Mic mute in a call | HAL `uplink-mute` (cellular), the call role's source mute (VoIP) | Tenrai | works (cellular)
+| Recording, mic choice | default source; droid input routes (builtin, headset, SCO) | stock | works
+| Who may record or play | WirePlumber `access.rules`: a Tenrai permission manager keyed on the Sailjail app; no `Microphone` permission → no source | Tenrai Lua | blocked (D3)
+| Screen off, deep sleep | `session.suspend-timeout-seconds`; mce CPU keepalive while audio runs | stock + Tenrai | works
+| Proximity blanking in a call | mce call state: the call app (voicecall does it; a VoIP app must) | app | —
+|===
+
+== Calls in detail
+
+=== The HAL mode
+
+One hook in `sailfish/policy.lua`, on WirePlumber's `find-voice-call-profile.lua`
+pattern (`select-profile` event, before `device/find-stored-profile`), picks the droid
+profile:
+
+[cols="2,2,2",options="header"]
+|===
+| When | Profile | HAL mode
+| a cellular call: ohmd's `call` context (oFono through voicecall), as `call = cellular` in the `tenrai` metadata | `voicecall` | `IN_CALL`
+| a running stream with role `Communication` or `Phone`, no cellular call | `communication` | `IN_COMMUNICATION`
+| otherwise | `default` | `NORMAL`
+|===
+
+The cellular call wins over VoIP. `droid.lua` maps profile → mode
+(`droid/wireplumber/droid.lua:43-60`). WirePlumber's own `module-modem-manager` is not
+used: Sailfish runs oFono. A ringing phone stays `NORMAL`; its ringtone goes to the
+speaker by route.
+
+=== Routes
+
+A second hook on `select-routes`, before WirePlumber's stored and best routes, sets the
+droid routes; WirePlumber's own hooks pick by availability, a phone by what is going on.
+
+In a call:
+
+. cellular: the route the call screen chose, as ohmd's sink in `call.route` (`ihf…` →
+  speaker, `bt…` → Bluetooth, `headset…`, `headphone…`, else earpiece).
+. VoIP: a Bluetooth headset → `output-bluetooth_sco` + `input-bluetooth_sco_headset`;
+  a wired headset → `output-wired_headset` + its mic; headphones → theirs + the
+  builtin mic; else `output-earpiece` + builtin mic.
+
+Outside a call: the jack's route (`jack` in the metadata), but a running `Ringtone`,
+`Alarm` or `Emergency` stream goes to the speaker, as Jolla does on this phone. The mic
+follows the output.
+
+=== Bluetooth: the HAL owns SCO
+
+On this chip (MediaTek BTCVSD) the call's audio goes chip ↔ HAL; the bluez HFP
+nodes carry none. WirePlumber has a mode for exactly that: `bluez5.hw-offload-sco`
+(`create-offload-node.lua`). It shows the headset as a node and acquires the SCO
+link through oFono (`HandsfreeAudioCard.Acquire`) while moving no PCM; the HAL
+route `BT_SCO=on` carries the voice. So:
+
+* `bluez5.hw-offload-sco = true`, backend `ofono` (as before). In a call with the
+  headset on, `policy.lua` sets the headset's `bluetoothOffloadActive`: PipeWire acquires
+  the link (`HandsfreeAudioCard.Acquire`, already used by 0.2.4's silent stream) and
+  holds it for the call; WirePlumber's own offload hook would let it go when the node
+  idles, so `policy.lua` runs after it.
+* `bluetooth.autoswitch-to-headset-profile = false`: the call hook switches A2DP ↔ HFP,
+  not "some app opened a mic".
+* The HFP nodes stay below the droid nodes (`priority.session 900`) and are never
+  suspended (`session.suspend-timeout-seconds 0`), so apps play and record through the
+  HAL and the link does not drop mid-call.
+* `bluez5.hw-volume` for A2DP absolute volume; call volume is the HAL's.
+* No `a2dp_sink` role (D6). 0.2.4's silent `pw-cat` stream is gone.
+
+=== Echo cancel
+
+Android VoIP apps get the HAL's echo canceller by opening the mic with source
+`VOICE_COMMUNICATION` in `IN_COMMUNICATION` mode. spa-droid does the same: in the
+`communication` profile the capture node reopens with `droid.audio-source =
+"voice communication"`; in `voicecall` the modem does it. PipeWire's
+`module-echo-cancel` is a fallback only: our build ships just `aec-null`
+(`-Decho-cancel-webrtc=disabled`).
+
+== Security
+
+* pipewire-pulse listens on `unix:native` only, pulse D-Bus off,
+  `module-protocol-simple` and RTP not loaded (as now).
+* Mic gate (D3): not built. Every client reaches PipeWire with the same security label
+  (`pipewire.sec.label = u:r:kernel:s0`, seen with `pw-dump`), so an access rule cannot
+  tell one Sailjail app from another. It needs the app's identity on the client first
+  (its Sailjail profile from `/proc/<pid>`, read by a permission manager).
+* Daemons stay user units.
+
+== Build order
+
+Each step has its own test in `test/run.sh` (silent: zeros, never a song).
+
+[cols="3,1",options="header"]
+|===
+| Step | State
+| *Roles*: role nodes (`wireplumber.conf.d/40-tenrai.conf`), roles for Sailfish's streams (`pipewire-pulse.conf.d/40-tenrai.conf`) | built; a call stream goes through its role node (`voip` test)
+| *HAL mode*: `policy.lua` `select-profile` hook from the call state and `Communication` streams | phone: `communication` in a call, `default` after (`voip` test)
+| *Echo cancel*: spa-droid, source `voice communication` in `communication` (host test `test_audio_source_voip`) | phone: the mic on `voice communication` in the call, `mic` after; echo test to do. After the call the HAL reopened the mic on its `voip_tx` port: to check that a recording after a call is normal
+| *Routes*: `policy.lua` `select-routes` hook; `module-sailfish` no longer applies ohmd's routes and profiles | phone: earpiece in a call, speaker outside (`voip`, `route` tests); a cellular call (`CALL=1`), the jack, Bluetooth to test
+| *Bluetooth*: SCO offload, autoswitch off, the link held by `policy.lua`; the silent stream and `alien_call()` removed | built; needs a headset on the phone
+| *Keys and pause*: VoIP steps (`x-nemo.mainvolume.voip`), steps' route from the card's output route, MPRIS pause and resume around a call (`module-sailfish`) | phone: 10 VoIP steps on the earpiece in a call, 12 media steps after; pause/resume to test with a player
+| *Mic gate* | blocked, see Security
+| Phone test `test/run.sh voip` (silent) | written, passes
+|===
+
+== Decisions
+
+Taken: D1 (a), D2 (a), D4 (a), D5 (a), D6 drop. D3 waits on the app's identity.
+
+[cols="1,3,3,2",options="header"]
+|===
+| # | Question | Options | Recommended
+| D1 | ohmd's place | (a) input only: Tenrai reads its call state, speaker request and resource grants, ignores its route actions; (b) ohmd keeps routing, as today | (a): one policy, WirePlumber; ohmd stays for the system services that call it
+| D2 | Echo canceller | (a) HAL; (b) build WebRTC AEC (new dependency, CPU) | (a); (b) only if the echo test fails
+| D3 | Mic gate | (a) Sailjail `Microphone` enforced by access rules; (b) as Jolla, none | (a); needs the Sailjail label on the client (to check)
+| D4 | BT codecs | (a) as built: SBC, SBC-XQ, AAC, mSBC; (b) add aptX / LDAC / LC3 (LE Audio) | (a) for now; each of (b) is a new dependency
+| D5 | Ring with a headset in | (a) speaker only, as Jolla; (b) speaker + headset (HAL device mask or `module-combine-stream`) | (a)
+| D6 | `a2dp_sink` role (phone as a BT speaker) | keep / drop | drop: a phone sends music, it does not receive it
+|===
+
+== Sources
+
+WirePlumber 0.5.19 (`wireplumber/upstream`): `src/config/wireplumber.conf.d.examples/`
+(`media-role-nodes.conf`, `bluetooth.conf`, `access.conf`), `src/scripts/linking/`
+(`rescan-media-role-links.lua`, `mpris-pause.lua`), `src/scripts/device/`
+(`find-voice-call-profile.lua`, `autoswitch-bluetooth-profile.lua`),
+`src/scripts/monitors/bluez/create-offload-node.lua`,
+`src/scripts/node/find-media-role-default-volume.lua`, `docs/rst/policies/`.
+PipeWire 1.6.12 (`pipewire/upstream`): `spa/plugins/bluez5/backend-ofono.c`,
+`src/modules/module-echo-cancel.c`, `spa/plugins/filter-graph/plugin_builtin.c`,
+`src/modules/module-access.c`; build options in `pipewire/rpm/pipewire.spec`.
+Sailfish: policy-settings-common, pulseaudio-modules-droid, the phone's
+`/etc/pulse/xpolicy.conf`. Android: `AudioManager.MODE_IN_COMMUNICATION`,
+`MediaRecorder.AudioSource.VOICE_COMMUNICATION`. Others: Phosh role-based routing
+(phosh.mobi), GNOME Calls SIP (`media.role=phone`), callaudiod, Ubuntu Touch
+telepathy-ofono.
+
+== Diagram source
+
+`call-routing/target.mmd` (FontAwesome icons), rendered to the committed dark SVG with
+`scripts/render-icons.sh` (skill `mermaid-icons-asciidoc`).

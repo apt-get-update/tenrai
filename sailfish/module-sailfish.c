@@ -15,14 +15,17 @@
  * In a call the keys move the call's own steps instead; that level lives in
  * the HAL (droid.voice-volume) and is kept per route, as PulseAudio did.
  *
- * ohmd (the policy daemon, system bus) decides the audio policy; PulseAudio's
- * module-policy-enforcement told it which devices exist and carried out its
- * actions. This module registers with ohmd as PulseAudio did, sends the same
- * device states, and takes the call and media state from ohmd's context.
- * The wired jack is read from its input device, as droid-extevdev.c did.
+ * ohmd (the policy daemon, system bus) once decided the audio policy and
+ * PulseAudio's module-policy-enforcement carried it out. Now WirePlumber
+ * does: its role nodes duck and cork, and Tenrai's policy.lua picks the card
+ * profile (the HAL mode) and the routes. This module still registers with
+ * ohmd as PulseAudio did and sends it the device states, and it hands
+ * policy.lua what only it knows through the "tenrai" metadata: the cellular
+ * call and the route the call screen chose (from ohmd), and the jack, read
+ * from its input device as droid-extevdev.c did. policy.lua answers with its
+ * mode, which picks the volume steps and pauses the players in a call.
  * While audio runs, mce keeps the CPU awake, as module-keepalive asked it.
- * Streams go into policy groups by xpolicy.conf's rules and ohmd's apps.
- */
+ * Streams go into ohmd's groups by xpolicy.conf's rules and ohmd's apps. */
 
 #include <wp/wp.h>
 #include <signal.h>
@@ -180,21 +183,18 @@ struct _WpSailfishPlugin
   guint jack_watch;
   guint jacks;              /* bits of jack_types: what is plugged in */
   guint keepalive;          /* mce's heartbeat while audio runs */
-  WpObjectManager *btcards; /* the Bluetooth cards */
-  gboolean sco;             /* a headset carries the call */
   gboolean muted;           /* the call's microphone button */
-  guint sco_timer;          /* waits for the headset's HFP sink */
-  guint sco_watch;          /* its child watch */
-  GPid sco_pid;             /* its silent stream (pw-cat), 0: none */
   gint keepalive_period;    /* s, as mce asks */
+  WpImplMetadata *meta;     /* "tenrai": the state for policy.lua, and its mode */
+  gchar *policy_mode;       /* policy.lua's mode: call, voip, normal */
+  GPtrArray *paused;        /* the MPRIS players a call paused */
   gchar *policy_media;      /* ohmd's media_state */
   gchar *address, *socket_path;
   guint owner_id, owner_id2;
   GList *peers;
   guint32 sink;
   gchar *route;
-  gchar *ohmd_sink;         /* ohmd's last sink device, before the alien override */
-  gboolean alien;           /* that route is carried to the headset: alien_call () */
+  gchar *ohmd_sink;         /* ohmd's last sink device: the call screen's choice */
   struct steps media;
   guint current;
   struct steps calls;       /* the call's steps on this route */
@@ -218,9 +218,7 @@ struct _WpSailfishPlugin
   GHashTable *ports;        /* [device]: "sink:ihf" -> "$output_speaker" */
   GHashTable *profiles;     /* [card]: "ihf" -> the droid card's profile */
   WpObjectManager *cards;   /* the droid card */
-  gchar *want[2];           /* ohmd's ports: sink, source */
-  gchar *want_profile;      /* ohmd's card profile */
-  gchar *mode;              /* ohmd's sink mode: the steps' route */
+  gchar *mode;              /* the card's output route as a steps' route: ihf, hp, ... */
 };
 
 G_DECLARE_FINAL_TYPE (WpSailfishPlugin, wp_sailfish_plugin, WP, SAILFISH_PLUGIN, WpPlugin)
@@ -274,7 +272,10 @@ load_steps (WpSailfishPlugin *self)
   s->high = c->high = 0;
   if (g_file_get_contents (a, &text, NULL, NULL) ||
       g_file_get_contents (m, &text, NULL, NULL)) {
-    if ((media = param_value (text, "x-nemo.mainvolume.media")))
+    /* An app's call plays through the graph, on the VoIP steps (as mainvolume). */
+    if (self->policy_mode && g_str_equal (self->policy_mode, "voip"))
+      media = param_value (text, "x-nemo.mainvolume.voip");
+    if (media || (media = param_value (text, "x-nemo.mainvolume.media")))
       s->n = parse_steps (media, s->gain);
     if ((call = param_value (text, "x-nemo.mainvolume.call")))
       c->n = parse_steps (call, c->gain);
@@ -561,8 +562,9 @@ update_sink (WpSailfishPlugin *self)
   if (node)
     api = wp_pipewire_object_get_property (WP_PIPEWIRE_OBJECT (node), "device.api");
 
-  /* ohmd's mode; until it tells: Bluetooth or the speaker. */
-  route = self->mode ? self->mode : (api && g_str_equal (api, "bluez5")) ? "bta2dp" : "ihf";
+  /* Bluetooth, USB, or the card's own output route; until it is known, the speaker. */
+  route = (api && g_str_equal (api, "bluez5")) ? "bta2dp" :
+      (api && g_str_equal (api, "alsa")) ? "usbaudio" : self->mode ? self->mode : "ihf";
 
   if (id == self->sink && self->route && g_str_equal (route, self->route))
     return;
@@ -1550,13 +1552,16 @@ prop_match (WpPipewireObject *o, const struct rule *r)
   return FALSE;
 }
 
-/* ohmd's apps first, then the rules in file order, else othermedia. */
+/* ohmd's apps first, then the rules in file order, else othermedia. The role
+ * loopbacks are WirePlumber's own, in no group. */
 static const gchar *
 group_of (WpSailfishPlugin *self, WpPipewireObject *o)
 {
   const gchar *app = wp_pipewire_object_get_property (o, "policy.application.id");
   const gchar *exe = wp_pipewire_object_get_property (o, "application.process.binary");
 
+  if (!g_strcmp0 (wp_pipewire_object_get_property (o, "media.role"), "Loopback"))
+    return NULL;
   for (guint i = 0; app && i < self->apps->len; i++) {
     struct rule *r = self->apps->pdata[i];
     if (g_str_equal (r->app_id, app) && prop_match (o, r))
@@ -1656,8 +1661,6 @@ media_notify (WpSailfishPlugin *self, const gchar *group, guint size, const gcha
       "info", g_variant_new ("(ssss)", "media", "audio_playback", group, state), NULL);
 }
 
-static void refresh_sink (WpSailfishPlugin *self);
-
 /* group NULL: the stream is gone. */
 static void
 set_group (WpSailfishPlugin *self, WpNode *node, const gchar *group)
@@ -1689,8 +1692,6 @@ set_group (WpSailfishPlugin *self, WpNode *node, const gchar *group)
     media_notify (self, was, 0, "inactive");
     media_notify (self, group, 1, "active");
   }
-  if (!output && (!g_strcmp0 (group, "aliencall") || !g_strcmp0 (was, "aliencall")))
-    refresh_sink (self);
 }
 
 static void
@@ -1763,7 +1764,8 @@ static void
 update_bt (WpSailfishPlugin *self)
 {
   /* The HFP profile swap takes the sink away for a moment: not "off" in a call. */
-  gboolean bt = self->sco || any_node (self, "Audio/Sink", "bluez5", FALSE);
+  gboolean bt = (self->bt && self->policy_mode && !g_str_equal (self->policy_mode, "normal")) ||
+      any_node (self, "Audio/Sink", "bluez5", FALSE);
 
   if (bt == self->bt)
     return;
@@ -1773,7 +1775,6 @@ update_bt (WpSailfishPlugin *self)
     send_states (self, sco_types, bt);
     wp_info_object (self, "Bluetooth %s, told ohmd", bt ? "on" : "off");
   }
-  refresh_sink (self);
 }
 
 static void
@@ -1795,6 +1796,8 @@ update_usb (WpSailfishPlugin *self)
 }
 
 /* The volume bar shows the call's steps for the length of a call. */
+static void publish_call (WpSailfishPlugin *self);
+
 static void
 set_call (WpSailfishPlugin *self, gboolean call, gboolean voip)
 {
@@ -1809,6 +1812,7 @@ set_call (WpSailfishPlugin *self, gboolean call, gboolean voip)
     emit (self, "CallStateChanged", g_variant_new ("(s)", call ? "active" : "inactive"));
     refresh_media (self);
   }
+  publish_call (self);
   if (call_steps_active (self))
     send_call_volume (self);
   emit_steps (self);
@@ -1890,235 +1894,240 @@ set_limit (WpSailfishPlugin *self, const gchar *group, gint limit)
   }
 }
 
-/* --- routes --- */
+/* --- the policy's state: the "tenrai" metadata ---
+ *
+ * Tenrai's policy (policy.lua, in WirePlumber's own events) picks the card
+ * profile, which is the HAL mode, and the routes. This module hands it what
+ * only it knows: the cellular call (ohmd's context), the route the call
+ * screen chose (ohmd's audio_route), and the jack. The policy answers with
+ * its mode, call, voip or normal: the volume steps and the players follow it. */
 
-/* The index of a name in the card's EnumProfile or EnumRoute, or -1. */
-static gint
-param_index (WpPipewireObject *card, const gchar *id, const gchar *name)
-{
-  g_autoptr (WpIterator) it = wp_pipewire_object_enum_params_sync (card, id, NULL);
-  GValue v = G_VALUE_INIT;
-  gint found = -1, i;
-  const gchar *n;
-
-  for (; it && wp_iterator_next (it, &v); g_value_unset (&v))
-    if (found < 0 && wp_spa_pod_get_object (g_value_get_boxed (&v), NULL,
-        "index", "i", &i, "name", "s", &n, NULL) && g_str_equal (n, name))
-      found = i;
-  return found;
-}
-
-/* Is it the card's Profile, or its Route on that device (0 sink, 1 source)? */
-static gboolean
-param_is (WpPipewireObject *card, const gchar *id, const gchar *name, gint device)
-{
-  g_autoptr (WpIterator) it = wp_pipewire_object_enum_params_sync (card, id, NULL);
-  GValue v = G_VALUE_INIT;
-  gboolean is = FALSE;
-  const gchar *n;
-
-  for (; it && wp_iterator_next (it, &v); g_value_unset (&v)) {
-    gint d = -1;
-    /* A Profile has no "device" key: asking for one fails the whole parse. */
-    if ((device < 0 ? wp_spa_pod_get_object (g_value_get_boxed (&v), NULL,
-            "name", "s", &n, NULL) : wp_spa_pod_get_object (g_value_get_boxed (&v), NULL,
-            "name", "s", &n, "device", "i", &d, NULL)) && d == device && g_str_equal (n, name))
-      is = TRUE;
-  }
-  return is;
-}
-
-/* As policy-enforcement: the card profile first, then the ports. Again after
- * each change on the card: WirePlumber picks its own route on a new profile. */
 static void
-apply_card (WpSailfishPlugin *self)
+publish (WpSailfishPlugin *self, const gchar *key, const gchar *value)
 {
-  g_autoptr (WpPipewireObject) card = self->cards ?
-      wp_object_manager_lookup (self->cards, WP_TYPE_DEVICE, NULL) : NULL;
-  gint i;
+  /* Its data, not every feature: WP_OBJECT_FEATURES_ALL is a mask of all
+   * there could be, never all active, and nothing was ever written. */
+  if (self->meta && (wp_object_get_active_features (WP_OBJECT (self->meta)) &
+          WP_METADATA_FEATURE_DATA))
+    wp_metadata_set (WP_METADATA (self->meta), 0, key, "Spa:String", value);
+}
 
-  if (!card)
+static gboolean
+cellular (WpSailfishPlugin *self)
+{
+  return self->call && !self->voip;
+}
+
+static void
+publish_call (WpSailfishPlugin *self)
+{
+  publish (self, "call", cellular (self) ? "cellular" : "none");
+  publish (self, "call.route", cellular (self) && self->ohmd_sink ? self->ohmd_sink : "");
+}
+
+static void
+publish_jack (WpSailfishPlugin *self)
+{
+  publish (self, "jack", self->jacks ? jack_types[self->jacks - 1] : "none");
+}
+
+/* ohmd's route. Tenrai's policy picks the routes; ohmd's sink in a cellular
+ * call is the call screen's choice (speaker, Bluetooth, earpiece). */
+static void
+set_route (WpSailfishPlugin *self, const gchar *type, const gchar *device)
+{
+  if (g_strcmp0 (type, "sink") || !device || !g_strcmp0 (device, self->ohmd_sink))
     return;
-  if (self->want_profile && !param_is (card, "Profile", self->want_profile, -1) &&
-      (i = param_index (card, "EnumProfile", self->want_profile)) >= 0) {
-    wp_info_object (self, "card profile %s", self->want_profile);
-    wp_pipewire_object_set_param (card, "Profile", 0,
-        wp_spa_pod_new_object ("Spa:Pod:Object:Param:Profile", "Profile",
-            "index", "i", i, NULL));
-  }
-  for (gint d = 0; d < 2; d++)
-    if (self->want[d] && !param_is (card, "Route", self->want[d], d) &&
-        (i = param_index (card, "EnumRoute", self->want[d])) >= 0) {
-      wp_info_object (self, "card route %s", self->want[d]);
-      wp_pipewire_object_set_param (card, "Route", 0,
-          wp_spa_pod_new_object ("Spa:Pod:Object:Param:Route", "Route",
-              "index", "i", i, "device", "i", d, NULL));
-    }
+  g_free (self->ohmd_sink);
+  self->ohmd_sink = g_strdup (device);
+  wp_debug_object (self, "ohmd's route: %s", device);
+  publish_call (self);
+}
+
+/* The steps' route, as PulseAudio's mode directories name it, from the card's
+ * output route. */
+static const gchar *
+mode_of_port (const gchar *port)
+{
+  if (!g_strcmp0 (port, "output-speaker"))
+    return "ihf";
+  if (!g_strcmp0 (port, "output-earpiece"))
+    return "hp";
+  if (!g_strcmp0 (port, "output-wired_headset") || !g_strcmp0 (port, "output-wired_headphone"))
+    return "lineout";
+  if (!g_strcmp0 (port, "output-bluetooth_sco"))
+    return "btmono";
+  return NULL;
 }
 
 static void
 on_card_params (WpPipewireObject *card, const gchar *id, WpSailfishPlugin *self)
 {
-  if (g_str_equal (id, "Route") || g_str_equal (id, "Profile"))
-    apply_card (self);
+  g_autoptr (WpIterator) it = NULL;
+  GValue v = G_VALUE_INIT;
+  const gchar *mode = NULL;
+
+  if (!g_str_equal (id, "Route"))
+    return;
+  it = wp_pipewire_object_enum_params_sync (card, "Route", NULL);
+  for (; it && wp_iterator_next (it, &v); g_value_unset (&v)) {
+    const gchar *name = NULL;
+    gint d = -1;
+
+    if (wp_spa_pod_get_object (g_value_get_boxed (&v), NULL,
+            "name", "s", &name, "device", "i", &d, NULL) && d == 0)
+      mode = mode_of_port (name);
+  }
+  if (!mode || !g_strcmp0 (mode, self->mode))
+    return;
+  g_free (self->mode);
+  self->mode = g_strdup (mode);
+  update_sink (self);
 }
 
 static void
 on_card_added (WpObjectManager *om, WpPipewireObject *card, WpSailfishPlugin *self)
 {
   g_signal_connect_object (card, "params-changed", G_CALLBACK (on_card_params), self, 0);
-  apply_card (self);
+  on_card_params (card, "Route", self);
 }
 
-/* --- a Bluetooth headset in a call ---
- * The HAL carries the voice to the headset (droid card, port bluetooth_sco), but
- * BlueZ/oFono open the SCO link only for a running HFP sink, as PulseAudio's
- * module did. So the headset card goes to its HFP profile and a silent stream
- * keeps that sink running; after the call the card returns to A2DP. */
-
-static void
-on_sco_exit (GPid pid, gint status, gpointer data)
-{
-  WpSailfishPlugin *self = data;
-
-  self->sco_watch = 0;
-  g_spawn_close_pid (pid);
-  if (self->sco_pid == pid)
-    self->sco_pid = 0;
-}
+/* --- music stops in a call and comes back after (MPRIS) ---
+ * The call's role corks the music's link; the player itself is told too, so
+ * that it shows paused and does not run on in silence. Only the players this
+ * paused play again. */
 
 static gboolean
-sco_stream (gpointer data)
+in_call (WpSailfishPlugin *self)
+{
+  return self->policy_mode && !g_str_equal (self->policy_mode, "normal");
+}
+
+static void
+mpris_call (const gchar *name, const gchar *method)
+{
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+
+  if (bus)
+    g_dbus_connection_call (bus, name, "/org/mpris/MediaPlayer2",
+        "org.mpris.MediaPlayer2.Player", method, NULL, NULL,
+        G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+}
+
+struct player {
+  WpSailfishPlugin *self;
+  gchar *name;
+};
+
+static void
+on_player_status (GObject *bus, GAsyncResult *res, gpointer data)
+{
+  struct player *p = data;
+  g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), res, NULL);
+  g_autoptr (GVariant) v = NULL;
+
+  if (r)
+    g_variant_get (r, "(v)", &v);
+  /* The call may be over by now. */
+  if (v && g_variant_is_of_type (v, G_VARIANT_TYPE_STRING) &&
+      g_str_equal (g_variant_get_string (v, NULL), "Playing") && in_call (p->self)) {
+    wp_info_object (p->self, "call: pausing %s", p->name);
+    mpris_call (p->name, "Pause");
+    g_ptr_array_add (p->self->paused, g_steal_pointer (&p->name));
+  }
+  g_object_unref (p->self);
+  g_free (p->name);
+  g_free (p);
+}
+
+static void
+on_bus_names (GObject *bus, GAsyncResult *res, gpointer data)
 {
   WpSailfishPlugin *self = data;
-  g_autoptr (WpPipewireObject) card = NULL;
-  g_autofree gchar *target = NULL;
-  g_autoptr (GError) err = NULL;
+  g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), res, NULL);
+  g_autoptr (GVariantIter) names = NULL;
   const gchar *name;
-  GPid pid;
-  gchar *argv[] = { (gchar *) "pw-cat", (gchar *) "--playback", (gchar *) "--raw",
-      (gchar *) "--rate", (gchar *) "8000", (gchar *) "--channels", (gchar *) "1",
-      (gchar *) "--format", (gchar *) "s16", (gchar *) "--target", NULL,
-      (gchar *) "/dev/zero", NULL };
 
-  self->sco_timer = 0;
-  card = self->btcards ? wp_object_manager_lookup (self->btcards, WP_TYPE_DEVICE, NULL) : NULL;
-  name = card ? wp_pipewire_object_get_property (card, "device.name") : NULL;
-  if (!self->sco || self->sco_pid || !name || !g_str_has_prefix (name, "bluez_card."))
-    return G_SOURCE_REMOVE;
-  target = g_strdup_printf ("bluez_output.%s.1", name + strlen ("bluez_card."));
-  argv[10] = target;
-  if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD |
-      G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid, &err)) {
-    wp_warning_object (self, "headset call: pw-cat: %s", err->message);
-    return G_SOURCE_REMOVE;
-  }
-  self->sco_pid = pid;
-  self->sco_watch = g_child_watch_add (pid, on_sco_exit, self);
-  wp_info_object (self, "headset call: silent stream on %s", target);
-  return G_SOURCE_REMOVE;
-}
+  if (r && in_call (self)) {
+    g_variant_get (r, "(as)", &names);
+    while (g_variant_iter_next (names, "&s", &name)) {
+      struct player *p;
 
-/* The call's route is a Bluetooth one (on), or it is not (off). */
-static void
-set_sco (WpSailfishPlugin *self, gboolean on)
-{
-  g_autoptr (WpPipewireObject) card = NULL;
-  const gchar *profile = on ? "headset-head-unit" : "a2dp-sink";
-  gint i;
-
-  if (on == self->sco)
-    return;
-  self->sco = on;
-  g_clear_handle_id (&self->sco_timer, g_source_remove);
-  if (!on && self->sco_pid)
-    kill (self->sco_pid, SIGTERM);
-  card = self->btcards ? wp_object_manager_lookup (self->btcards, WP_TYPE_DEVICE, NULL) : NULL;
-  if (card && (i = param_index (card, "EnumProfile", profile)) >= 0) {
-    wp_info_object (self, "headset call %s: profile %s", on ? "on" : "off", profile);
-    wp_pipewire_object_set_param (card, "Profile", 0,
-        wp_spa_pod_new_object ("Spa:Pod:Object:Param:Profile", "Profile",
-            "index", "i", i, NULL));
-  }
-  /* The HFP sink appears a moment after the profile. */
-  if (on)
-    self->sco_timer = g_timeout_add (1500, sco_stream, self);
-}
-
-/* An Android call captures voice (aliencall) but labels its playback as media,
- * so ohmd sends it to the speaker or A2DP. With a headset on, carry it there
- * on the call route instead. Not in a cellular call: that one has its own route.
- * The headset is the card, not self->bt: that one holds on in a call. */
-static gboolean
-alien_call (WpSailfishPlugin *self)
-{
-  return !self->call && group_size (self->inputs, "aliencall") > 0 && self->btcards &&
-      wp_object_manager_get_n_objects (self->btcards) > 0;
-}
-
-/* The media routes the override takes; wired, USB and HFP stay as ohmd chose. */
-static gboolean
-alien_media_route (const gchar *device)
-{
-  return !g_strcmp0 (device, "ihf") || !g_strcmp0 (device, "ihfforalien") ||
-      !g_strcmp0 (device, "bta2dp") || !g_strcmp0 (device, "bta2dpforalien");
-}
-
-/* ohmd's route ("sink", "earpieceforcall", "hp"): its port and card profile
- * from xpolicy.conf; the mode picks the volume steps. */
-static void
-set_route (WpSailfishPlugin *self, const gchar *type, const gchar *device, const gchar *mode)
-{
-  gint d = !g_strcmp0 (type, "sink") ? 0 : !g_strcmp0 (type, "source") ? 1 : -1;
-  g_autofree gchar *key = NULL, *mdir = NULL;
-  const gchar *port, *profile;
-
-  if (d < 0 || !device)
-    return;
-  if (d == 0) {
-    /* device may be self->ohmd_sink itself (refresh_sink): copy before freeing. */
-    gchar *saved = g_strdup (device);
-
-    g_free (self->ohmd_sink);
-    self->ohmd_sink = saved;
-    device = saved;
-    self->alien = alien_call (self);
-    if (self->alien && alien_media_route (device)) {
-      wp_info_object (self, "Android call: %s carried to the headset", device);
-      device = "bthfpforalien";
+      if (!g_str_has_prefix (name, "org.mpris.MediaPlayer2."))
+        continue;
+      p = g_new0 (struct player, 1);
+      p->self = g_object_ref (self);
+      p->name = g_strdup (name);
+      g_dbus_connection_call (G_DBUS_CONNECTION (bus), name, "/org/mpris/MediaPlayer2",
+          "org.freedesktop.DBus.Properties", "Get",
+          g_variant_new ("(ss)", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"),
+          G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_player_status, p);
     }
-    set_sco (self, g_str_has_prefix (device, "bthsp") || g_str_has_prefix (device, "bthfp"));
   }
-  key = g_strdup_printf ("%s:%s", type, device);
-  port = resolve (self, g_hash_table_lookup (self->ports, key));
-  profile = resolve (self, g_hash_table_lookup (self->profiles, device));
-  if (g_strcmp0 (port, self->want[d]) || (profile && g_strcmp0 (profile, self->want_profile)))
-    wp_info_object (self, "route %s %s: port %s, profile %s", type, device,
-        port ? port : "-", profile ? profile : "-");
-  g_free (self->want[d]);
-  self->want[d] = g_strdup (port);
-  if (profile) {
-    g_free (self->want_profile);
-    self->want_profile = g_strdup (profile);
-  }
-  /* As PulseAudio's parameters: a mode without a directory ("null") leaves
-   * the steps as they were. */
-  mdir = mode ? g_build_filename (PARAM_DIR, "modes", mode, NULL) : NULL;
-  if (d == 0 && mdir && g_file_test (mdir, G_FILE_TEST_IS_DIR) &&
-      g_strcmp0 (mode, self->mode)) {
-    g_free (self->mode);
-    self->mode = g_strdup (mode);
-    update_sink (self);
-  }
-  apply_card (self);
+  g_object_unref (self);
 }
 
-/* Re-apply ohmd's sink route when the alien-call override comes or goes. */
 static void
-refresh_sink (WpSailfishPlugin *self)
+pause_players (WpSailfishPlugin *self)
 {
-  if (self->ohmd_sink && alien_call (self) != self->alien)
-    set_route (self, "sink", self->ohmd_sink, self->mode);
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+
+  if (bus)
+    g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "ListNames", NULL, G_VARIANT_TYPE ("(as)"),
+        G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_bus_names, g_object_ref (self));
+}
+
+static void
+resume_players (WpSailfishPlugin *self)
+{
+  for (guint i = 0; i < self->paused->len; i++) {
+    wp_info_object (self, "call over: playing %s", (gchar *) self->paused->pdata[i]);
+    mpris_call (self->paused->pdata[i], "Play");
+  }
+  g_ptr_array_set_size (self->paused, 0);
+}
+
+/* The policy's mode changed: other steps (VoIP has its own), the players. */
+static void
+set_policy_mode (WpSailfishPlugin *self, const gchar *mode)
+{
+  gboolean was = in_call (self);
+
+  if (!mode || !g_strcmp0 (mode, self->policy_mode))
+    return;
+  g_free (self->policy_mode);
+  self->policy_mode = g_strdup (mode);
+  wp_info_object (self, "policy: %s", mode);
+  if (in_call (self) && !was)
+    pause_players (self);
+  else if (!in_call (self) && was)
+    resume_players (self);
+  g_clear_pointer (&self->route, g_free);   /* reload the steps */
+  update_sink (self);
+  update_bt (self);
+}
+
+static void
+on_meta_changed (WpMetadata *m, guint32 subject, const gchar *key, const gchar *type,
+    const gchar *value, WpSailfishPlugin *self)
+{
+  if (subject == 0 && !g_strcmp0 (key, "mode"))
+    set_policy_mode (self, value);
+}
+
+static void
+on_meta_activated (GObject *o, GAsyncResult *res, gpointer data)
+{
+  WpSailfishPlugin *self = data;
+  g_autoptr (GError) error = NULL;
+
+  if (!wp_object_activate_finish (WP_OBJECT (o), res, &error)) {
+    wp_warning_object (self, "tenrai metadata: %s", error->message);
+    return;
+  }
+  publish_call (self);
+  publish_jack (self);
 }
 
 static void
@@ -2131,7 +2140,7 @@ handle_action (WpSailfishPlugin *self, const gchar *name, GVariant *args)
     return;
   }
   if (g_str_equal (name, OHM_IFACE ".audio_route")) {
-    set_route (self, arg_str (args, "type"), arg_str (args, "device"), arg_str (args, "mode"));
+    set_route (self, arg_str (args, "type"), arg_str (args, "device"));
     return;
   }
   if (!g_str_equal (name, OHM_IFACE ".context")) {
@@ -2345,13 +2354,6 @@ on_nodes_installed (WpObjectManager *om, WpSailfishPlugin *self)
   update_usb (self);
 }
 
-/* A headset came or went: the alien-call override may follow. */
-static void
-on_btcards_changed (WpObjectManager *om, WpSailfishPlugin *self)
-{
-  refresh_sink (self);
-}
-
 /* --- the wired jack --- */
 
 #define LONGS(n) ((n) / (8 * sizeof (gulong)) + 1)
@@ -2375,6 +2377,7 @@ jack_update (WpSailfishPlugin *self)
     return;
   self->jacks = jacks;
   wp_info_object (self, "jack: %s", jacks ? jack_types[jacks - 1] : "nothing plugged");
+  publish_jack (self);
   if (self->registered)
     send_jacks (self, changed);
 }
@@ -2521,14 +2524,11 @@ wp_sailfish_plugin_enable (WpPlugin *plugin, WpTransition *transition)
       G_CALLBACK (on_card_added), self, 0);
   wp_core_install_object_manager (core, self->cards);
 
-  self->btcards = wp_object_manager_new ();
-  wp_object_manager_add_interest (self->btcards, WP_TYPE_DEVICE,
-      WP_CONSTRAINT_TYPE_PW_PROPERTY, "device.api", "=s", "bluez5", NULL);
-  wp_object_manager_request_object_features (self->btcards, WP_TYPE_DEVICE,
-      WP_PIPEWIRE_OBJECT_FEATURES_ALL);
-  g_signal_connect_object (self->btcards, "objects-changed",
-      G_CALLBACK (on_btcards_changed), self, 0);
-  wp_core_install_object_manager (core, self->btcards);
+  self->paused = g_ptr_array_new_with_free_func (g_free);
+  self->meta = wp_impl_metadata_new_full (core, "tenrai", NULL);
+  g_signal_connect_object (self->meta, "changed", G_CALLBACK (on_meta_changed), self, 0);
+  wp_object_activate (WP_OBJECT (self->meta), WP_OBJECT_FEATURES_ALL, NULL,
+      on_meta_activated, self);
 
   g_signal_connect_object (self->mixer, "changed", G_CALLBACK (on_mixer_changed), self, 0);
   g_signal_connect_object (self->defaults, "changed", G_CALLBACK (on_defaults_changed), self, 0);
@@ -2586,22 +2586,14 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
   g_clear_pointer (&self->vars, g_hash_table_unref);
   g_clear_pointer (&self->ports, g_hash_table_unref);
   g_clear_pointer (&self->profiles, g_hash_table_unref);
-  g_clear_pointer (&self->want[0], g_free);
-  g_clear_pointer (&self->want[1], g_free);
-  g_clear_pointer (&self->want_profile, g_free);
   g_clear_pointer (&self->ohmd_sink, g_free);
-  self->alien = FALSE;
   g_clear_pointer (&self->mode, g_free);
+  g_clear_pointer (&self->policy_mode, g_free);
+  g_clear_pointer (&self->paused, g_ptr_array_unref);
+  if (self->meta)
+    g_signal_handlers_disconnect_by_data (self->meta, self);
+  g_clear_object (&self->meta);
   g_clear_object (&self->cards);
-  g_clear_object (&self->btcards);
-  g_clear_handle_id (&self->sco_timer, g_source_remove);
-  if (self->sco_pid) {
-    /* No watch may fire on a plugin that is going: stop it, end pw-cat, reap it. */
-    g_clear_handle_id (&self->sco_watch, g_source_remove);
-    kill (self->sco_pid, SIGTERM);
-    waitpid (self->sco_pid, NULL, 0);
-    self->sco_pid = 0;
-  }
   g_clear_pointer (&self->mv_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->lookup_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->sr_info, g_dbus_node_info_unref);
