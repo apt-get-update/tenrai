@@ -15,7 +15,9 @@
 --          route the call screen chose ("call.route" = ohmd's device).
 --   voip:  a running stream with a call role (Communication, Phone): an app's
 --          call. The roles come from the apps, or from pipewire-pulse's
---          stream.rules for Sailfish's own services.
+--          stream.rules for Sailfish's own services. An App Support call keeps
+--          the HAL in NORMAL (see appSupportCall); a native call uses its
+--          communication mode.
 --   alert: a running ringtone, alarm or emergency stream: on the speaker.
 --   jack:  what is in the jack ("jack" = headset|headphone|none, module-sailfish).
 -- The result goes back into the metadata as "mode" (call|voip|normal): the
@@ -99,6 +101,31 @@ function present (roles)
   return false
 end
 
+-- An App Support call (an Android app's call through the appsupportaudio
+-- bridge): its voice capture is named record-voice (or voice), the downlink
+-- stays music. The HAL must keep NORMAL ("default") for it, as 0.2.4 did, so
+-- Android opens the media downlink the bridge carries to SCO; in the HAL's
+-- communication mode Android routes that downlink to a voice path the bridge
+-- does not open, and the call is silent. A native app's call (rustrx, xmatic)
+-- keeps communication, for the HAL's echo cancellation.
+APP_SUPPORT_VOICE = { ["record-voice"] = true, voice = true }
+function appSupportCall ()
+  local app, native = false, false
+  for node in om ("node"):iterate { Constraint { "media.class", "#", "Stream/*/Audio" } } do
+    local p = node.properties
+    local role = p ["media.role"]
+    if role and CALL_ROLES [role] then
+      if p ["application.process.binary"] == "appsupportaudio" and
+          APP_SUPPORT_VOICE [p ["media.name"]] then
+        app = true
+      else
+        native = true
+      end
+    end
+  end
+  return app and not native
+end
+
 -- The call's route: in a cellular call the one the call screen chose (ohmd's
 -- device: "ihfforcall", "bthfpforcall", ...); in an app's call: a Bluetooth
 -- headset, else the wired one, else the earpiece.
@@ -179,7 +206,12 @@ end
 function wantedProfile (dev)
   local api = dev.properties ["device.api"]
   if api == "droid-hal" then
-    return (mode == "call" and "voicecall") or (mode == "voip" and "communication") or "default"
+    if mode == "call" then
+      return "voicecall"
+    elseif mode == "voip" and not appSupportCall () then
+      return "communication"
+    end
+    return "default"
   elseif api == "bluez5" then
     local out = wantedRoutes ()
     return (mode ~= "normal" and out == SCO) and HFP or A2DP
@@ -414,6 +446,28 @@ SimpleEventHook {
   interests = {
     EventInterest {
       Constraint { "event.type", "c", "device-added", "device-removed" },
+      Constraint { "device.api", "=", "bluez5" },
+    },
+  },
+  execute = function (event)
+    if mode ~= "normal" then
+      reselect ()
+    end
+  end
+}:register ()
+
+-- A call that keeps the HAL in NORMAL (App Support) never changes the droid
+-- profile, so nothing re-runs route selection after the first pick. If the
+-- headset's HFP was not up yet at call start, that pick saw no HFP card and
+-- chose the earpiece: the downlink stays silent on the headset and the uplink
+-- uses the phone mic. Re-select when a bluez card's profile changes, so the
+-- call moves to SCO once HFP is up.
+SimpleEventHook {
+  name = "tenrai/update-on-bluez-profile",
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "=", "device-params-changed" },
+      Constraint { "event.subject.param-id", "=", "Profile" },
       Constraint { "device.api", "=", "bluez5" },
     },
   },

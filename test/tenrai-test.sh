@@ -13,6 +13,7 @@ MODE=$1
 [ "$MODE" = sounds ] && WATCHDOG=${WATCHDOG:-60}
 [ "$MODE" = keepalive ] && WATCHDOG=${WATCHDOG:-220}
 [ "$MODE" = voip ] && WATCHDOG=${WATCHDOG:-40}
+[ "$MODE" = voip ] && [ "$3" = bt ] && { BTTEST=1; WATCHDOG=${WATCHDOG:-70}; }
 mkdir -p spa/droid lib && cp libspa-droid.so spa/droid/ && cp libwireplumber-module-sailfish.so lib/
 export WIREPLUMBER_MODULE_DIR=$HOME/tenrai-dl/lib:/usr/lib64/wireplumber-0.5
 T=$(mktemp -d)
@@ -39,7 +40,7 @@ cleanup() {
   XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user start pulseaudio
   # ngfd hands its levels over only when it starts: give them back to PulseAudio.
   case $MODE in levels|sounds) XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart ngfd;; esac
-  [ "$MODE" = bt ] && { sleep 3; bt_reconnect; }
+  { [ "$MODE" = bt ] || [ -n "$BTTEST" ]; } && { sleep 3; bt_reconnect; }
   echo "pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"
 }
 trap cleanup EXIT INT TERM
@@ -120,28 +121,50 @@ elif [ "$1" = voip ]; then
 	# take the card to "communication" (the HAL's VoIP mode) on the earpiece, the
 	# microphone to the source "voice communication", the music's role node must
 	# be corked; after the call, back to "default" on the speaker.
-	C=$(pw-cli ls Device | awk '/^\tid /{id=$2} /device.api = "droid-hal"/{print id+0; exit}')
+	# "voip appsupport": an Android App Support call keeps the HAL in "default".
+	C=$(pw-cli ls Device | awk '/^	id /{id=$2} /device.api = "droid-hal"/{print id+0; exit}')
 	card() { echo "$(pw-cli e "$C" Profile | grep -m1 -o 'String "[^"]*"') |$(pw-cli e "$C" Route | grep -o 'String "[a-z]*-[a-z_]*"' | sort -u | tr '\n' ' ')"; }
 	mode() { pw-metadata -n tenrai 0 mode 2>/dev/null | sed -n "s/.*value:'\([^']*\)'.*/\1/p"; }
 	z() { exec pw-cat --raw --format s16 --rate 48000 --channels "$2" -P "{ media.role = \"$1\" }" "$3" - ; }
 	sleep 3; echo "before: $(card) | mode $(mode)"
 	# What module-sailfish hands the policy: the call and the jack must be there.
 	echo "metadata: $(pw-metadata -n tenrai 0 2>/dev/null | sed -n "s/.*key:'\([^']*\)' value:'\([^']*\)'.*/\1=\2/p" | tr '\n' ' ')"
-	z Multimedia 2 -p < /dev/zero & M=$!
-	sleep 2
-	z Communication 1 -p < /dev/zero & CAT=$!
-	z Communication 1 -r > /dev/null & REC=$!
-	sleep 4; echo "in the call: $(card) | mode $(mode)"
-	pw-link -l | grep -E "loopback.sink.role.(communication|multimedia)" | head -6
-	# The app's speaker button (a port set through pulse) wins in its call.
-	PIPEWIRE_DEBUG=3 pipewire-pulse > pp.log 2>&1 & sleep 2
-	PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native pactl info | grep -E "Server Name|Default Sink"
-	PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native pactl set-sink-port droid-sink output-speaker; sleep 3
-	echo "app's route: $(card) (output-speaker wanted)"
-	kill $CAT $REC; sleep 4; echo "after: $(card) | mode $(mode)"
-	kill $M; sleep 1
-	grep -E "voice communication|audio source" pw.log | tail -4
-	grep -E "tenrai: |policy: |pausing|playing" wp.log | sed 's/.*\] //' | tail -12
+	if [ "$2" = appsupport ]; then
+		# The bridge's record-voice capture + a music downlink, both appsupportaudio.
+		# The HAL stays "default" (NORMAL) so Android opens the media downlink the
+		# bridge carries to SCO; mode voip. Native VoIP (below) keeps communication.
+		# "bt": the headset joins after the call started, to catch the route race.
+		[ -n "$BTTEST" ] && { busctl --system call org.bluez $D org.bluez.Device1 Disconnect; sleep 3; }
+		pw-cat --raw --format s16 --rate 48000 --channels 2 -p \
+			-P '{ application.process.binary = "appsupportaudio", node.name = "AppSupport", media.name = "music", media.role = "Multimedia" }' - < /dev/zero & M=$!
+		sleep 2
+		pw-cat --raw --format s16 --rate 48000 --channels 1 -r \
+			-P '{ application.process.binary = "appsupportaudio", node.name = "AppSupport", media.name = "record-voice", media.role = "Communication" }' - > /dev/null & REC=$!
+		sleep 4; echo "in the call: $(card) | mode $(mode)  (default wanted, not communication)"
+		# The headset's profile change must re-select the routes to SCO: the HAL
+		# stays default, so nothing else re-runs route selection after the first pick.
+		[ -n "$BTTEST" ] && { busctl --system call org.bluez $D org.bluez.Device1 Connect; sleep 7; echo "BT up: $(card) | mode $(mode)  (bluetooth_sco out + sco_headset mic wanted, default kept)"; }
+		pw-link -l | grep -E "loopback.sink.role.(communication|multimedia)" | head -6
+		kill $REC; sleep 4; echo "after: $(card) | mode $(mode)"
+		kill $M; sleep 1
+		grep -E "tenrai: |policy: " wp.log | sed 's/.*\] //' | tail -12
+	else
+		z Multimedia 2 -p < /dev/zero & M=$!
+		sleep 2
+		z Communication 1 -p < /dev/zero & CAT=$!
+		z Communication 1 -r > /dev/null & REC=$!
+		sleep 4; echo "in the call: $(card) | mode $(mode)"
+		pw-link -l | grep -E "loopback.sink.role.(communication|multimedia)" | head -6
+		# The app's speaker button (a port set through pulse) wins in its call.
+		PIPEWIRE_DEBUG=3 pipewire-pulse > pp.log 2>&1 & sleep 2
+		PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native pactl info | grep -E "Server Name|Default Sink"
+		PULSE_SERVER=unix:/run/user/$(id -u)/pulse/native pactl set-sink-port droid-sink output-speaker; sleep 3
+		echo "app's route: $(card) (output-speaker wanted)"
+		kill $CAT $REC; sleep 4; echo "after: $(card) | mode $(mode)"
+		kill $M; sleep 1
+		grep -E "voice communication|audio source" pw.log | tail -4
+		grep -E "tenrai: |policy: |pausing|playing" wp.log | sed 's/.*\] //' | tail -12
+	fi
 elif [ "$1" = route ]; then
 	# Silent: ohmd's routes land on the droid card (profile, active routes); with CALL=1
 	# a phone call within 60 s should move them to the earpiece and back; with JACK=1
