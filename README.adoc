@@ -1,4 +1,14 @@
 = 天籟 Tenrai
+ifdef::env-github[]
+:tip-caption: :bulb:
+:note-caption: :information_source:
+:important-caption: :heavy_exclamation_mark:
+:caution-caption: :fire:
+:warning-caption: :warning:
+endif::[]
+ifndef::env-github[]
+:icons: font
+endif::[]
 
 image::art/icon.png[Tenrai,160]
 
@@ -10,46 +20,74 @@ WARNING: Tenrai changes the audio of the whole phone and is highly experimental.
 
 It brings Bluetooth absolute volume (the phone's keys and the headset move together) and better Bluetooth sound (AAC). Both are still being tuned.
 
-== What is in it
+== 🎶 What it does
 
-* `pipewire/`, `wireplumber/`: RPM specs and upstream sources (submodules). Installed, they stay switched off.
-* `droid/`: the SPA plugin that plays and records through the phone's Android audio HAL.
-** `spa-droid/`: from https://github.com/misc-de/furios_pipewire[furios_pipewire] (MIT).
-** `pulseaudio-modules-droid/`: Jolla's droid code (LGPL-2.1), built into the plugin.
-** `android-headers/`: AOSP 16 headers (Apache-2.0).
-** `wireplumber/droid.lua`: the WirePlumber monitor that makes the droid nodes, from furios_pipewire (MIT).
-* `sailfish/`: the WirePlumber module that speaks to lipstick (volume bar and keys) as PulseAudio did.
-* `dist/`, `rpm/tenrai.spec`: the phone's package: configs, user units, `tenrai-switch`, the Settings → Sounds row (`dist/settings/`, a Patchmanager patch in `dist/patchmanager/`), and a hidden `tenrai.desktop` that gives the package its name and icon (Harpoon shows them).
-* `art/`: the icon. `python3 icon.py` makes `icon.png` and the launcher sizes in `dist/icons/`.
-* `test/`: plays a sound through PipeWire, with PulseAudio stopped for a few seconds.
+image::docs/tenrai.png[Jolla's sound stack with PulseAudio beside Tenrai's with PipeWire,align=center]
 
-== Build and test
+Your apps and the phone stay the same. Tenrai swaps the middle: PipeWire in place of PulseAudio, with better Bluetooth.
+
+== ✨ Features
+
+[cols="^1,12,^2,^2",options="header",frame=none,grid=rows]
+|===
+| | | PulseAudio | Tenrai
+| 🎧 | Bluetooth AAC: better sound on most headsets | ❌ | ✅
+| 🔊 | One Bluetooth volume: the phone's keys and the headset move together | ❌ | ✅
+| 🎵 | Music and video on the speaker, headphones, USB or Bluetooth | ✅ | ✅
+| ⏸ | Music pauses when you unplug the headphones or a headset leaves | ✅ | ✅
+| 🛡 | Safe hearing level (the EU volume cap) | ✅ | ✅
+| 🔔 | Ringtone and alarm on the speaker, even with headphones in | ✅ | ✅
+| 📞 | Phone calls and app calls (native and Android), with a Bluetooth headset | ✅ | ✅
+| 🔉 | Notifications and navigation lower the music; a call pauses it | ✅ | ✅
+| 🎙 | Recording, and choosing the mic | ✅ | ✅
+| 🌙 | Sound keeps playing with the screen off | ✅ | ✅
+|===
+
+📞 Calls tried with Tenrai: Element X works; RustRX and xmatic work, with small issues still to tune.
+
+== 📲 Install
+
+With https://github.com/JuhaniLehtimaeki/Harpoon[Harpoon]: pull down, *Add app*, *Scan QR code*, point the camera at this code, install. Harpoon then keeps Tenrai up to date.
+
+image::docs/add-to-harpoon.png[Add to Harpoon,200]
+
+Or type `https://github.com/apt-get-update/tenrai` in *Add app*.
+
+By hand: download the RPMs of the https://github.com/apt-get-update/tenrai/releases/latest[latest release], then `devel-su pkcon install-local *.rpm`.
+
+A first install switches the phone to PipeWire; an upgrade keeps your choice.
+
+== 🔀 Switch
+
+[source,sh]
+----
+tenrai-switch pulseaudio   # back to PulseAudio, kept across reboots
+tenrai-switch pipewire     # PipeWire again
+----
+
+To switch from Settings → Sounds instead: in Patchmanager, apply "Tenrai: sound server in Sounds".
+
+NOTE: During an install or a switch, your Bluetooth headset disconnects and reconnects by itself.
+
+== 🔧 Build
 
 [source,sh]
 ----
 git submodule update --init
-./build.sh        # cross-builds build/droid and build/sailfish
-test/run.sh       # PulseAudio off, a sound on the speaker, PulseAudio on
+make deps              # the fdk-aac, PipeWire and WirePlumber RPMs (sfdk)
+make package           # RPMS/tenrai-*.rpm
+make phone-install PHONE=defaultuser@192.168.2.15   # copy and install over ssh (the phone's USB address)
+make check             # lint, analyzer, secrets
+make test              # tests on the PC
 ----
 
-== Install and switch
+`make help` lists all the targets; `make docs` redraws the pictures.
 
-From the https://github.com/apt-get-update/tenrai/releases/latest[release]: unpack `tenrai-0.2.4.tar`, then `devel-su pkcon install-local *.rpm`: a first install switches to PipeWire. Or build it:
+== 📄 Licence
 
-[source,sh]
-----
-pipewire/build.sh                             # pipewire/RPMS: PipeWire with rpm/*.patch (sfdk)
-./package.sh                                  # RPMS/tenrai-*.rpm (needs the pipewire and wireplumber RPMs)
-devel-su pkcon install-local tenrai-*.rpm     # on the phone: a first install switches to PipeWire,
-                                              # an upgrade keeps the choice
-tenrai-switch pulseaudio                      # back, kept across reboots
-tenrai-switch pipewire                        # PipeWire again; a PipeWire upgrade restarts it by itself
-----
+Tenrai's own code is under the WTFPL (`LICENSE`). These parts keep their own licences:
 
-The same switch in Settings → Sounds, as a "Sound server" row under the volume: Patchmanager → "Tenrai: sound server in Sounds" → apply (the patch comes with the package).
-
-NOTE: Bluetooth headsets that are connected during an install, an upgrade or a switch are reconnected by `tenrai-switch`: the new sound server gets them only on a new connection.
-
-== Licence
-
-Tenrai's own code is under the WTFPL (`LICENSE`). The parts listed above keep their own licences. The built plugin contains LGPL-2.1 code: see `droid/spa-droid/NOTICE`.
+* `droid/spa-droid/` and `droid/wireplumber/droid.lua`: from https://github.com/misc-de/furios_pipewire[furios_pipewire] (MIT).
+* `droid/pulseaudio-modules-droid/`: Jolla's droid code (LGPL-2.1), built into the plugin: see `droid/spa-droid/NOTICE`.
+* `droid/android-headers/`: AOSP 16 headers (Apache-2.0).
+* `pipewire/`, `wireplumber/`, `fdk-aac/`: the upstream sources (submodules), under their own licences.

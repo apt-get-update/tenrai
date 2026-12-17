@@ -1,0 +1,49 @@
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
+flowchart TB
+  classDef ink fill:#22252b,stroke:#5f6368,color:#e8e2d4
+  classDef gold fill:#2b2618,stroke:#c9a24a,stroke-width:2px,color:#f3e9cf
+  classDef paper fill:#1d2024,stroke:#8a8478,color:#e8e2d4
+  classDef weak fill:#1d2024,stroke:#6b4b4b,stroke-dasharray:4 3,color:#c8b8b0
+
+  APPS["fa:fa-mobile-screen Apps and Sailfish<br/>players · calls · ringtone · volume bar"]
+
+  subgraph JOLLA["Jolla: PulseAudio"]
+    direction TB
+    JP["fa:fa-gavel ohmd<br/>picks the route, with Prolog rules"]
+    JS["fa:fa-server PulseAudio<br/>mixes the sound, volume steps"]
+    JD["fa:fa-plug module-droid<br/>talks to the Android HAL"]
+    JB["fab:fa-bluetooth-b Bluetooth: SBC<br/>two volumes, phone and headset"]
+    JP -.-> JS
+    JS --> JD
+    JS --> JB
+  end
+
+  subgraph TENRAI["Tenrai: PipeWire"]
+    direction TB
+    TP["fa:fa-feather WirePlumber + Tenrai policy<br/>picks the route, in Lua"]
+    TS["fa:fa-diagram-project PipeWire<br/>mixes the sound, the same volume steps"]
+    TD["fa:fa-plug spa-droid<br/>talks to the Android HAL"]
+    TB["fab:fa-bluetooth-b Bluetooth: AAC<br/>one volume, phone and headset move together"]
+    TP -.-> TS
+    TS --> TD
+    TS --> TB
+  end
+
+  HAL["fa:fa-volume-high The phone's hardware<br/>speaker · earpiece · jack · microphone"]
+
+  APPS --> JS
+  APPS --> TS
+  JD --> HAL
+  TD --> HAL
+
+  class APPS,HAL paper
+  class JP,JS,JD ink
+  class JB weak
+  class TP,TS,TD,TB gold
+  style JOLLA fill:#16181d,stroke:#5f6368,color:#a8a293
+  style TENRAI fill:#16181d,stroke:#c9a24a,color:#e0c27a
+  linkStyle default stroke:#8a8478,stroke-width:1.5px
