@@ -20,8 +20,13 @@
 --          communication mode.
 --   alert: a running ringtone, alarm or emergency stream: on the speaker.
 --   jack:  what is in the jack ("jack" = headset|headphone|none, module-sailfish).
+--   usb:   a USB sound card (WirePlumber's ALSA device, see usbCard).
 -- The result goes back into the metadata as "mode" (call|voip|normal): the
 -- module picks the volume steps by it.
+--
+-- One option, a WirePlumber setting (40-tenrai.conf, wireplumber.settings.schema):
+--   tenrai.call.usb-headset-mic  a call on a USB headset takes its microphone,
+--                                not the phone's (default false)
 
 cutils = require ("common-utils")
 log = Log.open_topic ("s-tenrai")
@@ -34,6 +39,7 @@ SPEAKER, EARPIECE = "output-speaker", "output-earpiece"
 HEADSET, HEADPHONE = "output-wired_headset", "output-wired_headphone"
 SCO, SCO_MIC = "output-bluetooth_sco", "input-bluetooth_sco_headset"
 MIC, HEADSET_MIC = "input-builtin_mic", "input-wired_headset"
+USB, USB_MIC = "output-usb_headset", "input-usb_headset"
 
 HFP = "headset-head-unit"
 A2DP = "a2dp-sink"
@@ -73,6 +79,70 @@ function hfpCard ()
     end
   end
   return nil
+end
+
+-- A USB headset or DAC. 40-tenrai.conf turns every ALSA card off but the USB
+-- ones, so it is an ALSA device named alsa_card.usb-*. The droid card cannot
+-- tell: spa-droid reports its USB routes available, plugged in or not (only
+-- the wired ones are "no", droid-device.c), and a call routed to USB by the
+-- route alone goes where nothing is plugged in (UBports' regression).
+function usbCard ()
+  return om ("device"):lookup {
+    Constraint { "device.api", "=", "alsa" },
+    Constraint { "device.name", "#", "alsa_card.usb-*" },
+  }
+end
+
+-- In a call on USB the HAL plays to the card itself: spa-droid takes it from
+-- WirePlumber (the D-Bus device reservation), and alsa.lua destroys the
+-- device for that time. The card is still there, so the call keeps it until
+-- it ends; what it had is kept here: { mic = it records }.
+usbHeld = nil
+
+-- spa-droid gave the call's USB card up (droid.usb-call = "failed" on a droid
+-- node, droid-pcm.c usb_call_state): the reservation or the PCM handover
+-- timed out, or the card was unplugged in the call. It holds a USB route back
+-- until the handover is done, so a call left on USB would be silent. The call
+-- never takes USB again; the next one may. The node shows "failed" only until
+-- its route moves away ("off" then), hence the latch.
+usbFailed = false
+
+function usbCallFailed ()
+  if not usbFailed and om ("node"):lookup {
+    Constraint { "device.api", "=", "droid-hal" },
+    Constraint { "droid.usb-call", "=", "failed" },
+  } then
+    log:warning ("tenrai: the USB card failed in this call, off USB until it ends")
+    usbFailed = true
+  end
+  return usbFailed
+end
+
+-- The USB card as a call sees it, or nil. A dongle shows a capture whether
+-- its plug has a microphone or not, so "mic" only says that it could have
+-- one: the call takes the phone's mic unless tenrai.call.usb-headset-mic.
+function usbState ()
+  if mode ~= "normal" and usbCallFailed () then
+    usbHeld = nil
+    return nil
+  end
+  local card = usbCard ()
+  if not card then
+    return mode ~= "normal" and usbHeld or nil
+  end
+  local mic = false
+  for p in card:iterate_params ("EnumRoute") do
+    local route = cutils.parseParam (p, "EnumRoute")
+    if route and route.direction == "Input" then
+      mic = true
+    end
+  end
+  return { mic = mic }
+end
+
+function usbMic (usb)
+  return (usb and usb.mic and Settings.get_boolean ("tenrai.call.usb-headset-mic"))
+      and USB_MIC or MIC
 end
 
 -- Is a stream with one of these roles running?
@@ -127,21 +197,29 @@ function appSupportCall ()
 end
 
 -- The call's route: in a cellular call the one the call screen chose (ohmd's
--- device: "ihfforcall", "bthfpforcall", ...); in an app's call: a Bluetooth
--- headset, else the wired one, else the earpiece.
+-- device: "ihfforcall", "bthfpforcall", "usbheadsetforcall", ...); in an app's
+-- call, or when ohmd only has the earpiece while a USB card is in: a Bluetooth
+-- headset, the jack, a USB headset or DAC, the earpiece.
+-- That order is Android's fixed one (Engine.cpp, STRATEGY_PHONE: SCO when
+-- forced, then wired, then USB, then the earpiece); USB is taken only when
+-- the card is really there and the droid card has the route.
 function callRoutes ()
   local chosen = mode == "call" and meta ("call.route") or ""
   local jack = meta ("jack") or "none"
+  local usb = available (USB) and usbState () or nil
+  local open = chosen == ""
 
   if chosen:find ("^ihf") then
     return SPEAKER, MIC
-  elseif chosen:find ("^bt") or (chosen == "" and hfpCard ()) then
+  elseif chosen:find ("^bt") or (open and hfpCard ()) then
     return SCO, SCO_MIC
-  elseif chosen:find ("^headset") or (chosen == "" and jack == "headset") then
+  elseif chosen:find ("^headset") or (open and jack == "headset") then
     return HEADSET, HEADSET_MIC
   elseif chosen:find ("^headphone") or chosen:find ("^lineout") or
-      (chosen == "" and jack == "headphone") then
+      (open and jack == "headphone") then
     return HEADPHONE, MIC
+  elseif usb and (open or chosen:find ("^usb") or chosen:find ("^earpiece")) then
+    return USB, usbMic (usb)
   end
   return EARPIECE, MIC
 end
@@ -184,7 +262,8 @@ end
 
 -- The microphone that goes with an output the app chose.
 function micFor (out)
-  return (out == SCO and SCO_MIC) or (out == HEADSET and HEADSET_MIC) or MIC
+  return (out == SCO and SCO_MIC) or (out == HEADSET and HEADSET_MIC) or
+      (out == USB and usbMic (usbState ())) or MIC
 end
 
 function wantedRoutes ()
@@ -193,12 +272,15 @@ function wantedRoutes ()
   end
   local out, mic = callRoutes ()
   if mode == "voip" then
-    if appOut and available (appOut) then
+    if appOut and available (appOut) and (appOut ~= USB or usbState ()) then
       out, mic = appOut, micFor (appOut)
     end
-    if appMic and available (appMic) then
+    if appMic and available (appMic) and (appMic ~= USB_MIC or usbState ()) then
       mic = appMic
     end
+  end
+  if out == USB then
+    usbHeld = usbState ()
   end
   return out, mic
 end
@@ -309,6 +391,10 @@ function update (settled)
   log:info (string.format ("tenrai: %s%s", new_mode, new_alert and ", alert" or ""))
   if new_mode ~= mode then
     appOut, appMic = nil, nil  -- an app's choice lasts its call
+  end
+  if new_mode == "normal" then
+    usbHeld = nil              -- the HAL gives the USB card back
+    usbFailed = false          -- and the next call may try it again
   end
   mode, alert = new_mode, new_alert
   local m = metadata ()
@@ -441,12 +527,14 @@ SimpleEventHook {
   end
 }:register ()
 
+-- A headset or a USB card that comes or goes in a call. A USB card that goes
+-- because the HAL took it keeps the call (usbHeld).
 SimpleEventHook {
   name = "tenrai/update-on-cards",
   interests = {
     EventInterest {
       Constraint { "event.type", "c", "device-added", "device-removed" },
-      Constraint { "device.api", "=", "bluez5" },
+      Constraint { "device.api", "c", "bluez5", "alsa" },
     },
   },
   execute = function (event)
@@ -455,6 +543,35 @@ SimpleEventHook {
     end
   end
 }:register ()
+
+-- spa-droid's USB handover, as the droid nodes' property droid.usb-call.
+-- WirePlumber 0.5.19 makes no event of a node's info.props change (the
+-- standard event source follows only params, state and metadata), but the
+-- WpNode notifies "properties" (pipewire-object-mixin.c): watch each droid node.
+SimpleEventHook {
+  name = "tenrai/watch-usb-call",
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "=", "node-added" },
+      Constraint { "device.api", "=", "droid-hal" },
+    },
+  },
+  execute = function (event)
+    event:get_subject ():connect ("notify::properties", function (node)
+      if mode ~= "normal" and not usbFailed and
+          node.properties ["droid.usb-call"] == "failed" then
+        reselect ()
+      end
+    end)
+  end
+}:register ()
+
+-- The USB microphone option, changed in a call (wpctl settings).
+Settings.subscribe ("tenrai.call.usb-headset-mic", function ()
+  if mode ~= "normal" then
+    reselect ()
+  end
+end)
 
 -- A call that keeps the HAL in NORMAL (App Support) never changes the droid
 -- profile, so nothing re-runs route selection after the first pick. If the

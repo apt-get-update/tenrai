@@ -92,6 +92,9 @@ executable('dump-droid-config', 'tools/dump-droid-config.c',
 
 # --- SPA-Plugin ---
 spa_dep = dependency('libspa-0.2')
+# The USB card's reservation in a call (src/droid-reserve.c). PipeWire itself
+# links libdbus-1 on the phone; the connection comes from its dbus support.
+dbus_dep = dependency('dbus-1')
 
 # -z nodelete: the plugin must never be unloaded.
 #
@@ -103,10 +106,10 @@ spa_dep = dependency('libspa-0.2')
 # the whole daemon goes down. Keeping the library resident keeps that state
 # alive for the life of the process, which is what libhybris expects.
 shared_module('spa-droid',
-  ['src/droid-device.c', 'src/droid-pcm.c'],
+  ['src/droid-device.c', 'src/droid-pcm.c', 'src/droid-reserve.c'],
   name_prefix : 'lib',
   include_directories : [compat_inc, droid_inc, android_inc],
-  dependencies : [spa_dep, hybris_dep, hw_dep,
+  dependencies : [spa_dep, dbus_dep, hybris_dep, hw_dep,
                   cc.find_library('pthread', required : false)],
   link_args : ['-Wl,-z,nodelete'],
   link_with : droid_common,
@@ -149,7 +152,8 @@ droid_pcm_test = executable('test-droid-pcm',
   ['tests/test-droid-pcm.c', 'tests/hal-stub.c'],
   c_args : ['-DTEST_FIXTURE="' + meson.current_source_dir() / 'tests/audio-policy-fixture.xml' + '"',
             '-DTEST_FIXTURE_NO_PRIMARY="' + meson.current_source_dir() / 'tests/audio-policy-no-primary.xml' + '"',
-            '-DTEST_FIXTURE_FAST="' + meson.current_source_dir() / 'tests/audio-policy-fast.xml' + '"'],
+            '-DTEST_FIXTURE_FAST="' + meson.current_source_dir() / 'tests/audio-policy-fast.xml' + '"',
+            '-DTEST_FIXTURE_USB="' + meson.current_source_dir() / 'tests/audio-policy-usb.xml' + '"'],
   include_directories : [compat_inc, droid_inc, android_inc],
   dependencies : [spa_dep, hybris_dep, hw_dep,
                   cc.find_library('m', required : false),
@@ -158,6 +162,21 @@ droid_pcm_test = executable('test-droid-pcm',
   link_with : droid_config_only,
   build_by_default : false)
 test('droid-pcm', droid_pcm_test)
+
+# The reservation against a real bus: a private one from dbus-run-session, with
+# a stand-in for WirePlumber's side of the protocol on a second connection.
+droid_reserve_test = executable('test-droid-reserve',
+  ['tests/test-droid-reserve.c', 'src/droid-reserve.c'],
+  include_directories : include_directories('src'),
+  dependencies : [spa_dep, dbus_dep],
+  build_by_default : false)
+dbus_run_session = find_program('dbus-run-session', required : false)
+if dbus_run_session.found()
+  test('droid-reserve', dbus_run_session, args : ['--', droid_reserve_test])
+else
+  # Without it the test finds no bus and fails: visible, not skipped.
+  test('droid-reserve', droid_reserve_test)
+endif
 
 compat_test = executable('test-compat',
   'tests/test-compat.c',

@@ -8,22 +8,29 @@
  * the end of playback, the audio source that a call takes away and never
  * gives back. Those are what is checked here.
  */
+#include <dirent.h>
+#include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <spa/support/dbus.h>
 #include <spa/support/log.h>
 #include <spa/support/loop.h>
 #include <spa/support/system.h>
 
 #ifndef TEST_FIXTURE_FAST
 #define TEST_FIXTURE_FAST "tests/audio-policy-fast.xml"
+#endif
+#ifndef TEST_FIXTURE_USB
+#define TEST_FIXTURE_USB "tests/audio-policy-usb.xml"
 #endif
 
 #include "hal-stub.h"
@@ -3164,6 +3171,684 @@ static void test_fast_output_no_primary(void)
 	free_node(this);
 }
 
+/* ------------------------------------------------- USB headset in a call */
+
+/* The reservation, replaced: droid-reserve.c has its own test against a real
+ * bus (test-droid-reserve.c). Here only who asks for which card, and when it
+ * is given back - and what the HAL had been told by then. */
+static struct {
+	unsigned news, destroys;
+	char name[32], application[32];
+	int32_t priority;
+	const struct droid_reserve_events *events;
+	void *data;
+	bool fail;                  /* droid_reserve_new returns NULL */
+	char params_at_destroy[512];
+	struct droid_reserve *live;
+} rsv;
+
+struct droid_reserve { int unused; };
+
+struct droid_reserve *droid_reserve_new(void *dbus_connection,
+		const char *device_name, const char *application_name,
+		int32_t priority, struct spa_log *log,
+		const struct droid_reserve_events *events, void *data)
+{
+	(void) dbus_connection; (void) log;
+	rsv.news++;
+	snprintf(rsv.name, sizeof(rsv.name), "%s", device_name);
+	snprintf(rsv.application, sizeof(rsv.application), "%s", application_name);
+	rsv.priority = priority;
+	rsv.events = events;
+	rsv.data = data;
+	if (rsv.fail) {
+		errno = EIO;
+		return NULL;
+	}
+	rsv.live = calloc(1, sizeof(struct droid_reserve));
+	return rsv.live;
+}
+
+void droid_reserve_destroy(struct droid_reserve *r)
+{
+	if (!r)
+		return;
+	rsv.destroys++;
+	snprintf(rsv.params_at_destroy, sizeof(rsv.params_at_destroy), "%s",
+			hal_stub.all_parameters);
+	if (r == rsv.live)
+		rsv.live = NULL;
+	free(r);
+}
+
+/* The main loop's timer, fired by hand. */
+static struct {
+	spa_source_timer_func_t func;
+	void *data;
+	struct spa_source source;
+	bool added;
+	uint64_t interval_ms;
+	unsigned destroys;
+} mtimer;
+
+static struct spa_source *t_add_timer(void *object, spa_source_timer_func_t func, void *data)
+{
+	mtimer.func = func;
+	mtimer.data = data;
+	mtimer.added = true;
+	return &mtimer.source;
+}
+
+static int t_update_timer(void *object, struct spa_source *source,
+		struct timespec *value, struct timespec *interval, bool absolute)
+{
+	mtimer.interval_ms = interval ? (uint64_t) interval->tv_sec * 1000 +
+		(uint64_t) interval->tv_nsec / 1000000 : 0;
+	return 0;
+}
+
+static void t_destroy_source(void *object, struct spa_source *source)
+{
+	mtimer.added = false;
+	mtimer.destroys++;
+}
+
+static const struct spa_loop_utils_methods utils_methods = {
+	SPA_VERSION_LOOP_UTILS_METHODS,
+	.add_timer = t_add_timer,
+	.update_timer = t_update_timer,
+	.destroy_source = t_destroy_source,
+};
+
+static struct spa_loop_utils test_utils = {
+	.iface = SPA_INTERFACE_INIT(SPA_TYPE_INTERFACE_LoopUtils, SPA_VERSION_LOOP_UTILS,
+			&utils_methods, NULL),
+};
+
+/* fires the timer n times; stops when it is gone */
+static void tick(unsigned n)
+{
+	while (n-- && mtimer.added)
+		mtimer.func(mtimer.data, 1);
+}
+
+/* SPA's dbus support, as far as the node uses it. */
+static int fake_bus;
+static unsigned conn_destroys, conn_gets;
+static bool conn_dropped;   /* the bus went away: get() hands out NULL */
+
+static void *t_conn_get(struct spa_dbus_connection *conn)
+{
+	return conn_dropped ? NULL : &fake_bus;
+}
+static void t_conn_destroy(struct spa_dbus_connection *conn) { conn_destroys++; }
+
+static struct spa_dbus_connection test_conn = {
+	.version = SPA_VERSION_DBUS_CONNECTION,
+	.get = t_conn_get,
+	.destroy = t_conn_destroy,
+};
+
+static struct spa_dbus_connection *t_get_connection(void *object, enum spa_dbus_type type)
+{
+	conn_gets++;
+	conn_dropped = false;
+	return type == SPA_DBUS_TYPE_SESSION ? &test_conn : NULL;
+}
+
+static const struct spa_dbus_methods dbus_methods = {
+	SPA_VERSION_DBUS_METHODS,
+	.get_connection = t_get_connection,
+};
+
+static struct spa_dbus test_dbus = {
+	.iface = SPA_INTERFACE_INIT(SPA_TYPE_INTERFACE_DBus, SPA_VERSION_DBUS,
+			&dbus_methods, NULL),
+};
+
+static struct spa_support usb_support[] = {
+	{ SPA_TYPE_INTERFACE_Log, &test_log },
+	{ SPA_TYPE_INTERFACE_DataLoop, &test_loop },
+	{ SPA_TYPE_INTERFACE_DataSystem, &test_system },
+	{ SPA_TYPE_INTERFACE_LoopUtils, &test_utils },
+	{ SPA_TYPE_INTERFACE_DBus, &test_dbus },
+};
+
+/* /proc/asound, made up: card0 is the phone's own (no usbid), card1 a USB
+ * headset. */
+static char asound[256];
+
+static void put(const char *rel, const char *content)
+{
+	char path[512], *p;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/%s", asound, rel);
+	for (p = path + strlen(asound) + 1; (p = strchr(p, '/')); p++) {
+		*p = '\0';
+		mkdir(path, 0700);
+		*p = '/';
+	}
+	if ((f = fopen(path, "w"))) {
+		fputs(content, f);
+		fclose(f);
+	}
+}
+
+static void drop(const char *rel)
+{
+	char path[512];
+	snprintf(path, sizeof(path), "%s/%s", asound, rel);
+	unlink(path);
+}
+
+/* rm -r of the mkdtemp directory, nothing else; no symlinks are made in it */
+static void rm_tree(const char *path)
+{
+	struct dirent *e;
+	struct stat st;
+	DIR *d;
+
+	if (lstat(path, &st) == 0 && S_ISDIR(st.st_mode) && (d = opendir(path))) {
+		while ((e = readdir(d))) {
+			char sub[512];
+			if (spa_streq(e->d_name, ".") || spa_streq(e->d_name, ".."))
+				continue;
+			snprintf(sub, sizeof(sub), "%s/%s", path, e->d_name);
+			rm_tree(sub);
+		}
+		closedir(d);
+	}
+	if (remove(path) != 0)
+		printf("  (could not remove %s)\n", path);
+}
+
+static void asound_clear(void)
+{
+	if (asound[0])
+		rm_tree(asound);
+	asound[0] = '\0';
+}
+
+/* /proc/asound/pcm, the list the card and its PCM device come from */
+#define PCM_PHONE "00-00: Playback_1 (*) :  : playback 1\n"
+#define PCM_HEADSET "01-00: USB Audio : USB Audio : playback 1 : capture 1\n"
+
+/* Opening a PCM device node: EBUSY for the one named here, else it works. */
+static char busy_node[32];
+static unsigned node_opens;
+
+static int fake_open(const char *path, int flags, ...)
+{
+	const char *base = strrchr(path, '/');
+
+	node_opens++;
+	if (busy_node[0] && base && spa_streq(base + 1, busy_node)) {
+		errno = EBUSY;
+		return -1;
+	}
+	return open("/dev/null", O_RDONLY | O_CLOEXEC);
+}
+
+static bool asound_new(void)
+{
+	const char *tmp = getenv("TMPDIR");
+
+	snprintf(asound, sizeof(asound), "%s/test-droid-usb-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+	if (!mkdtemp(asound))
+		return false;
+	put("card0/id", "mt6858mt6369\n");
+	put("card0/pcm0p/sub0/status", "closed\n");
+	put("pcm", PCM_PHONE);
+	usb_asound_dir = asound;
+	usb_dev_dir = "/test/dev/snd";
+	usb_open = fake_open;
+	busy_node[0] = '\0';
+	return true;
+}
+
+static void usb_headset_plug(void)
+{
+	put("card1/usbid", "0bda:4bd1\n");
+	put("card1/pcm0p/sub0/status", "closed\n");
+	put("card1/pcm0c/sub0/status", "closed\n");
+	put("pcm", PCM_PHONE PCM_HEADSET);
+}
+
+static dm_config_device *usb_config;
+static dm_config_module *usb_module;
+
+static const struct spa_dict *usb_info(void)
+{
+	static struct spa_dict_item items[] = {
+		SPA_DICT_ITEM_INIT("droid.config", TEST_FIXTURE_USB),
+	};
+	static struct spa_dict d;
+	d = SPA_DICT_INIT(items, SPA_N_ELEMENTS(items));
+	return &d;
+}
+
+static struct impl *make_usb_node(bool capture, struct spa_support *sup, uint32_t n_sup)
+{
+	const struct spa_handle_factory *f = capture
+		? &droid_pcm_source_factory : &droid_pcm_factory;
+	struct spa_handle *h = calloc(1, f->get_size(f, NULL));
+
+	if (f->init(f, h, usb_info(), sup, n_sup) < 0) {
+		free(h);
+		return NULL;
+	}
+	return (struct impl *) h;
+}
+
+static void usb_reset(void)
+{
+	reset_all();
+	hal_stub.enabled_module = usb_module;
+	memset(&rsv, 0, sizeof(rsv));
+	memset(&mtimer, 0, sizeof(mtimer));
+	hw_module_keepalive = NULL;
+}
+
+static void test_usb_call(void)
+{
+	struct impl *out, *in;
+	struct spa_hook listener;
+
+	section("a call to a USB headset: the HAL is told the card");
+	usb_config = pa_parse_droid_audio_config(TEST_FIXTURE_USB);
+	if (!check("the USB fixture parses", usb_config &&
+				(usb_module = dm_config_find_module(usb_config, "primary"))))
+		return;
+	if (!check("a made-up /proc/asound", asound_new()))
+		return;
+
+	/* --- nothing plugged in: nothing sent (the UBports trap) */
+	usb_reset();
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	if (!check("the node is there", out != NULL))
+		goto done;
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	check("no USB card: no connect", strstr(hal_stub.all_parameters, "connect") == NULL);
+	check_int("and no reservation", 0, rsv.news);
+	check("said so", logbook.warns >= 1 && strstr(logbook.last, "no USB sound card"));
+	check_int("no claim", -1, out->usb_dir);
+	check("the HAL is not routed to a USB port", !spa_streq(hal_stub.last_route,
+				"USB Headset Out"));
+	apply_mode(out, "normal");
+	check("hanging up sends no disconnect either",
+			strstr(hal_stub.all_parameters, "disconnect") == NULL);
+	free_node(out);
+
+	/* --- the headset: playback and its microphone */
+	usb_headset_plug();
+	usb_reset();
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	in = make_usb_node(true, usb_support, SPA_N_ELEMENTS(usb_support));
+	if (!check("both nodes are there", out && in))
+		goto done;
+	negotiate(out, 48000, 2);
+	negotiate(in, 48000, 2);
+	spa_zero(listener);
+	spa_node_add_listener(&out->node, &listener, &node_events, NULL);
+	check("no droid.usb-call before any USB call", emitted_prop("droid.usb-call") == NULL);
+
+	apply_route(out, "output-usb_headset");
+	check_int("outside a call the route alone claims nothing", 0, rsv.news);
+	apply_mode(out, "call");
+	check_str("the node says it waits for the card", "waiting",
+			emitted_prop("droid.usb-call"));
+	check_int("the call does: one reservation", 1, rsv.news);
+	check_str("for the USB card's number", "Audio1", rsv.name);
+	check("above WirePlumber's ALSA cards (-20)", rsv.priority > -20);
+	check("connect waits for the card", strstr(hal_stub.all_parameters, "connect=") == NULL);
+	check("and so does the route", !spa_streq(hal_stub.last_route, "USB Headset Out"));
+	check_int("the timer polls every 100 ms", 100, mtimer.interval_ms);
+
+	tick(3);
+	check("still reserving: nothing sent", strstr(hal_stub.all_parameters, "connect=") == NULL);
+	put("card1/pcm0p/sub0/status", "state: RUNNING\n");
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	check("WirePlumber let go, but its PCM is still open: nothing sent",
+			strstr(hal_stub.all_parameters, "connect=") == NULL);
+	put("card1/pcm0p/sub0/status", "closed\n");
+	tick(1);
+	check_str("PCM closed: the HAL learns the card, as Android tells it",
+			"connect=67108864;card=1;device=0", hal_stub.last_parameters);
+	check_str("then the call goes there", "USB Headset Out", hal_stub.last_route);
+	check_int("connected, the timer watches once a second", 1000, mtimer.interval_ms);
+	check_str("and the node says so", "connected", emitted_prop("droid.usb-call"));
+
+	/* the microphone: the card is the call's already */
+	apply_route(in, "input-usb_headset");
+	check("the microphone route alone sends nothing more",
+			!strstr(hal_stub.last_parameters, "2181038080"));
+	apply_mode(in, "call");
+	check_str("in the call: the headset's microphone is connected at once",
+			"connect=2181038080;card=1;device=0", hal_stub.last_parameters);
+	check_int("on the same reservation", 1, rsv.news);
+	check_int("capture opens", 0, hal_open(in));
+	check_str("on the USB microphone", "USB Headset In", hal_stub.last_input_device);
+
+	apply_mode(out, "normal");
+	check_str("hanging up: the node's USB call is off", "off",
+			emitted_prop("droid.usb-call"));
+	spa_hook_remove(&listener);
+	check_str("hanging up: the output is disconnected, same card and device",
+			"disconnect=67108864;card=1;device=0", hal_stub.last_parameters);
+	check_int("the microphone still holds the card", 0, rsv.destroys);
+	put("card1/pcm0c/sub0/status", "state: RUNNING\n");   /* the HAL, still */
+	apply_mode(in, "normal");
+	check_str("then the microphone", "disconnect=2181038080;card=1;device=0",
+			hal_stub.last_parameters);
+	check_int("the HAL still has the PCM: the card is not handed back yet", 0,
+			rsv.destroys);
+	tick(2);
+	check_int("nor while it keeps it", 0, rsv.destroys);
+	put("card1/pcm0c/sub0/status", "closed\n");
+	tick(1);
+	check_int("closed: the card goes back to WirePlumber", 1, rsv.destroys);
+	check("only after the HAL was told", strstr(rsv.params_at_destroy,
+				"disconnect=2181038080;card=1;device=0") != NULL);
+	check_int("the bus connection stays for the next call", 0, conn_destroys);
+	check("the timer goes", !mtimer.added);
+	{
+		const char *a = strstr(hal_stub.all_parameters, "connect=67108864");
+		const char *b = strstr(hal_stub.all_parameters, "disconnect=67108864");
+		check("connect before disconnect, each once", a && b && a < b &&
+				!strstr(b + 1, "disconnect=67108864"));
+	}
+	hal_close(in);
+	free_node(in);
+	free_node(out);
+
+	/* --- routed away in the middle of the call */
+	usb_reset();
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	check_str("connected", "connect=67108864;card=1;device=0", hal_stub.last_parameters);
+	hal_stub.route_calls = 0;
+	apply_route(out, "output-earpiece");
+	check_str("routed to the earpiece", "Earpiece", hal_stub.last_route);
+	check_str("then disconnected", "disconnect=67108864;card=1;device=0",
+			hal_stub.last_parameters);
+	check_int("and released", 1, rsv.destroys);
+	apply_route(out, "output-usb_headset");
+	check_int("back to USB in the same call: reserved again", 2, rsv.news);
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	check_str("and connected again", "connect=67108864;card=1;device=0",
+			hal_stub.last_parameters);
+	check_str("the route follows", "USB Headset Out", hal_stub.last_route);
+	free_node(out);
+	check_str("a node that goes away mid-call disconnects",
+			"disconnect=67108864;card=1;device=0", hal_stub.last_parameters);
+	check_int("and releases", 2, rsv.destroys);
+
+	/* --- unplugged during the call */
+	usb_reset();
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	spa_zero(listener);
+	spa_node_add_listener(&out->node, &listener, &node_events, NULL);
+	drop("card1/usbid");
+	tick(1);
+	check_str("the node tells the policy, which no longer sees the card",
+			"failed", emitted_prop("droid.usb-call"));
+	spa_hook_remove(&listener);
+	check_str("unplugged: disconnected", "disconnect=67108864;card=1;device=0",
+			hal_stub.last_parameters);
+	check_int("released", 1, rsv.destroys);
+	check("said so", logbook.errors >= 1 && strstr(logbook.last, "unplugged"));
+	hal_stub.parameter_calls = 0;
+	apply_mode(out, "normal");
+	check_int("hanging up does not disconnect twice", 0, hal_stub.parameter_calls);
+	check_int("and the claim is gone", -1, out->usb_dir);
+	free_node(out);
+	usb_headset_plug();
+
+	/* --- the PCM never closes */
+	usb_reset();
+	put("card1/pcm0c/sub0/status", "state: RUNNING\n");
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	rsv.events->acquired(rsv.data);
+	tick(USB_WAIT_TICKS + 5);
+	check("a PCM that stays open: never connected",
+			strstr(hal_stub.all_parameters, "connect=") == NULL);
+	check_int("given up, the card goes back", 1, rsv.destroys);
+	check("the call stays off USB", !spa_streq(hal_stub.last_route, "USB Headset Out"));
+	apply_mode(out, "normal");
+	check("nothing to disconnect", strstr(hal_stub.all_parameters, "disconnect") == NULL);
+	free_node(out);
+	put("card1/pcm0c/sub0/status", "closed\n");
+
+	/* --- WirePlumber says no: the PCM's state decides */
+	usb_reset();
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	rsv.events->denied(rsv.data);
+	tick(1);
+	check_str("refused, but closed: connected anyway",
+			"connect=67108864;card=1;device=0", hal_stub.last_parameters);
+	apply_mode(out, "normal");
+	free_node(out);
+
+	/* --- no D-Bus at all */
+	usb_reset();
+	out = make_usb_node(false, usb_support, 4);   /* without SPA's dbus */
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	check_int("no bus, no reservation", 0, rsv.news);
+	tick(1);
+	check_str("the closed PCM is enough", "connect=67108864;card=1;device=0",
+			hal_stub.last_parameters);
+	apply_mode(out, "normal");
+	check_str("disconnected", "disconnect=67108864;card=1;device=0",
+			hal_stub.last_parameters);
+	free_node(out);
+
+	/* --- the JP2601: no status files, the device node answers */
+	drop("card1/pcm0p/sub0/status");
+	drop("card1/pcm0c/sub0/status");
+	usb_reset();
+	snprintf(busy_node, sizeof(busy_node), "pcmC1D0p");   /* WirePlumber's node */
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_headset");
+	apply_mode(out, "call");
+	rsv.events->acquired(rsv.data);
+	tick(2);
+	check("its PCM node still busy: nothing sent",
+			strstr(hal_stub.all_parameters, "connect=") == NULL);
+	busy_node[0] = '\0';
+	tick(1);
+	check_str("free: connected", "connect=67108864;card=1;device=0",
+			hal_stub.last_parameters);
+	node_opens = 0;
+	tick(3);
+	check_int("connected, the nodes are left alone: the HAL has them", 0, node_opens);
+	snprintf(busy_node, sizeof(busy_node), "pcmC1D0c");   /* the HAL, after the call */
+	apply_mode(out, "normal");
+	check_int("held while the HAL closes", 0, rsv.destroys);
+	busy_node[0] = '\0';
+	tick(1);
+	check_int("then given back", 1, rsv.destroys);
+	free_node(out);
+	usb_headset_plug();
+
+	/* --- a playback-only DAC on another number and PCM device, VoIP */
+	drop("card1/usbid");
+	put("card3/usbid", "262a:1048\n");
+	put("card3/pcm1p/sub0/status", "closed\n");
+	put("pcm", PCM_PHONE PCM_HEADSET
+			"02-00: hw:2,0 :  : capture 1\n"   /* card 2 is no USB card */
+			"03-01: USB DAC : USB DAC : playback 1\n");
+	usb_reset();
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	in = make_usb_node(true, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_device");
+	apply_mode(out, "communication");
+	check_str("a VoIP call claims it too", "Audio3", rsv.name);
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	check_str("USB_DEVICE, card 3, PCM device 1",
+			"connect=16384;card=3;device=1", hal_stub.last_parameters);
+	apply_route(in, "input-usb_device");
+	apply_mode(in, "communication");
+	check("no microphone on it: no input connect",
+			!strstr(hal_stub.all_parameters, "connect=2147487744"));
+	check_int("and no claim", -1, in->usb_dir);
+	apply_mode(in, "normal");
+	apply_mode(out, "normal");
+	check_str("disconnected", "disconnect=16384;card=3;device=1",
+			hal_stub.last_parameters);
+	free_node(in);
+	free_node(out);
+
+	/* --- the reservation cannot even start */
+	usb_reset();
+	rsv.fail = true;
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_device");
+	apply_mode(out, "call");
+	tick(1);
+	check_str("no reservation: the PCM check still lets the call through",
+			"connect=16384;card=3;device=1", hal_stub.last_parameters);
+	apply_mode(out, "normal");
+	free_node(out);
+	check_int("one bus connection for all these calls", 1, conn_gets);
+
+	/* --- the HAL never lets go after the call; a call while waiting */
+	usb_reset();
+	put("card3/pcm1p/sub0/status", "state: RUNNING\n");
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_device");
+	apply_mode(out, "call");
+	rsv.events->acquired(rsv.data);
+	put("card3/pcm1p/sub0/status", "closed\n");
+	tick(1);
+	put("card3/pcm1p/sub0/status", "state: RUNNING\n");
+	apply_mode(out, "normal");
+	check_int("call over, PCM still open: held", 0, rsv.destroys);
+	tick(USB_RELEASE_TICKS + 2);
+	check_int("but not for ever", 1, rsv.destroys);
+	check("said so", strstr(logbook.last, "handing it back anyway") != NULL);
+	put("card3/pcm1p/sub0/status", "closed\n");
+	apply_mode(out, "call");
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	put("card3/pcm1p/sub0/status", "state: RUNNING\n");
+	apply_mode(out, "normal");
+	apply_mode(out, "call");
+	check_int("a new call while the old card is handed back: released, "
+			"reserved anew", 3, rsv.news);
+	check_int("the old reservation is gone", 2, rsv.destroys);
+	check_int("no claim left over from the last call", 1, usb.claims[0]);
+	put("card3/pcm1p/sub0/status", "closed\n");
+	rsv.events->acquired(rsv.data);
+	tick(1);
+	check_str("connected", "connect=16384;card=3;device=1", hal_stub.last_parameters);
+	apply_mode(out, "normal");
+	free_node(out);
+
+	/* --- the bus dropped the connection between two calls */
+	usb_reset();
+	conn_dropped = true;
+	conn_gets = conn_destroys = 0;
+	out = make_usb_node(false, usb_support, SPA_N_ELEMENTS(usb_support));
+	negotiate(out, 48000, 2);
+	apply_route(out, "output-usb_device");
+	apply_mode(out, "call");
+	check("a dead connection is replaced", conn_destroys == 1 && conn_gets == 1 &&
+			rsv.news == 1);
+	apply_mode(out, "normal");
+	free_node(out);
+
+done:
+	usb_asound_dir = "/proc/asound";
+	usb_dev_dir = "/dev/snd";
+	usb_open = open;
+	asound_clear();
+	if (usb_config)
+		dm_config_free(usb_config);
+	usb_config = NULL;
+	usb_module = NULL;
+	reset_all();
+}
+
+static void test_usb_lookup(void)
+{
+	struct usb_card c;
+
+	section("finding the USB card in /proc/asound");
+	if (!check("a made-up /proc/asound", asound_new()))
+		return;
+	check_int("only the phone's own card: none", -ENODEV, usb_card_find(&c));
+	put("card2/usbid", "1234:5678\n");
+	check_int("a usbid without any PCM is not a sound card for this", -ENODEV,
+			usb_card_find(&c));
+	put("card2/pcm0c/sub0/status", "closed\n");
+	put("card5/usbid", "abcd:ef01\n");
+	put("card5/pcm0p/sub0/status", "closed\n");
+	put("pcm", PCM_PHONE "02-00: USB Mic : USB Mic : capture 1\n"
+			"05-00: USB Audio : USB Audio : playback 1\n");
+	check_int("found", 0, usb_card_find(&c));
+	check_int("the lowest number", 2, c.card);
+	check("a microphone only", c.capture && !c.playback);
+	check_str("with its id", "1234:5678", c.usbid);
+	check("present", usb_card_present(&c));
+	put("card2/usbid", "1234:9999\n");
+	check("another device on that number is not the same card", !usb_card_present(&c));
+	check("closed is not busy", !usb_pcm_busy(&c));
+	put("card2/pcm0c/sub1/status", "owner_pid   : 42\n");
+	check("an open second subdevice is", usb_pcm_busy(&c));
+
+	/* the JP2601: no status files (no CONFIG_SND_VERBOSE_PROCFS) */
+	put("card6/usbid", "0d8c:0014\n");
+	put("pcm", PCM_PHONE "06-00: USB Audio : USB Audio : playback 1 : capture 1\n");
+	check_int("the card from the pcm list alone", 0, usb_card_find(&c));
+	check("headset: both ways", c.card == 6 && c.device == 0 && c.playback && c.capture);
+	node_opens = 0;
+	check("free: the nodes open", !usb_pcm_busy(&c) && node_opens == 2);
+	snprintf(busy_node, sizeof(busy_node), "pcmC6D0c");
+	check("the microphone's node is busy: busy", usb_pcm_busy(&c));
+	busy_node[0] = '\0';
+	snprintf(busy_node, sizeof(busy_node), "pcmC6D0p");
+	check("and the playback's", usb_pcm_busy(&c));
+	busy_node[0] = '\0';
+	check("a usbid that is gone is not present", (drop("card6/usbid"), !usb_card_present(&c)));
+	put("pcm", "garbage\n06-xx\n:\n");
+	put("card6/usbid", "0d8c:0014\n");
+	check_int("a list it cannot read finds nothing", -ENODEV, usb_card_find(&c));
+
+	usb_asound_dir = "/nonexistent-asound";
+	check("no /proc/asound at all: an error, not a card", usb_card_find(&c) < 0);
+	usb_asound_dir = "/proc/asound";
+	usb_dev_dir = "/dev/snd";
+	usb_open = open;
+	asound_clear();
+}
+
 int main(void)
 {
 	/* The configuration parser announces every file it reads on stderr, and
@@ -3246,6 +3931,8 @@ int main(void)
 	test_start_edge_cases();
 	test_underrun_summary();
 	test_more_params();
+	test_usb_lookup();
+	test_usb_call();
 
 	printf("\n  %d checks, %d failed\n", checks, failures);
 	fflush(stdout);

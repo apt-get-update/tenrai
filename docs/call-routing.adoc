@@ -136,10 +136,22 @@ droid routes; WirePlumber's own hooks pick by availability, a phone by what is g
 In a call:
 
 . cellular: the route the call screen chose, as ohmd's sink in `call.route` (`ihf…` →
-  speaker, `bt…` → Bluetooth, `headset…`, `headphone…`, else earpiece).
+  speaker, `bt…` → Bluetooth, `headset…`, `headphone…`, `usb…` → USB; `earpiece…`
+  gives way to a USB card that is plugged in).
 . VoIP: a Bluetooth headset → `output-bluetooth_sco` + `input-bluetooth_sco_headset`;
   a wired headset → `output-wired_headset` + its mic; headphones → theirs + the
-  builtin mic; else `output-earpiece` + builtin mic.
+  builtin mic; a USB headset or DAC → `output-usb_headset` + the builtin mic; else
+  `output-earpiece` + builtin mic. Android's fixed order (`Engine.cpp`,
+  `STRATEGY_PHONE`): Bluetooth when forced, wired, USB, earpiece.
+
+USB only when a USB card is really there (WirePlumber's ALSA device `alsa_card.usb-*`):
+the droid card lists its USB routes as available with nothing plugged in, and UBports
+routed calls to a USB device nobody had plugged in. A USB-C dongle shows a capture
+whether its plug has a microphone or not, so the call takes the phone's mic; the
+WirePlumber setting `tenrai.call.usb-headset-mic` takes the USB one
+(`wpctl settings --save tenrai.call.usb-headset-mic true`). While the HAL plays the
+call to the card, WirePlumber has let it go (its ALSA device is gone): the call keeps
+USB until it ends.
 
 A call that keeps the HAL in `NORMAL` (App Support) never changes the droid profile,
 so the first route pick is the only one. If the headset's HFP was not up yet, that

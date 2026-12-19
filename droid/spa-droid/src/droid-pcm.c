@@ -17,14 +17,19 @@
  * used (api.droid.pcm or api.droid.pcm.source).
  */
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
 
+#include <spa/support/dbus.h>
 #include <spa/support/plugin.h>
 #include <spa/support/log.h>
 #include <spa/support/loop.h>
@@ -56,6 +61,7 @@
 #include "droid/droid-util.h"
 #include "droid/droid-config.h"
 #include "droid/conversion.h"
+#include "droid-reserve.h"
 
 #define NAME "droid-pcm"
 
@@ -135,6 +141,11 @@ struct impl {
 	char uplink_mute_state[8];  /* "on"/"off"/"failed" - last answer, "" = never asked */
 	bool mode_holds_hal;        /* HAL only kept open for call mode */
 	bool in_call;               /* mode is AUDIO_MODE_IN_CALL */
+	bool call_mode;             /* mode is IN_CALL or IN_COMMUNICATION, both directions */
+	int usb_dir;                /* claim on the USB card (see usb_claim): 0 out, 1 in, -1 none */
+	bool usb_announced;         /* droid.usb-call has been emitted once */
+	struct spa_dbus *dbus;      /* main loop: the reservation of a USB card */
+	struct spa_loop_utils *main_utils;
 	bool voip;                  /* capture: mode is AUDIO_MODE_IN_COMMUNICATION */
 	float voice_volume;         /* the call's level, < 0: none yet; kept for the next call */
 	uint64_t hal_latency_ns;    /* remembered at open time, see latency_ns() */
@@ -245,6 +256,10 @@ static void clear_uplink_mute(struct impl *this);
 static dm_config_port *port_by_route_name(struct impl *this, const char *route);
 static void bt_sco_announce(struct impl *this, const dm_config_port *dev);
 static bool port_is_bt_sco(const dm_config_port *dev);
+/* A route to a USB port waits for the HAL to know the card: see usb_claim. */
+static bool usb_route_ready(const dm_config_port *dev);
+static const char *usb_call_state(struct impl *this);
+static void emit_node_info(struct impl *this, bool full);
 
 /* ------------------------------------------------------------------ HAL */
 
@@ -326,6 +341,15 @@ static int hal_open_input(struct impl *this, const pa_sample_spec *spec,
 		dev = dm_config_find_port(this->hw->enabled_module, this->input_port_name);
 	else
 		dev = mix ? dm_config_find_device_port(mix, this->input_device) : NULL;
+	/* A USB microphone only after the HAL has been told about the card. */
+	if (dev && !usb_route_ready(dev)) {
+		DIAG(this, "\"%s\" waits for the USB card - opening on the default input",
+				dev->name);
+		if (this->input_port_name[0])
+			dev = dm_config_find_port(this->hw->enabled_module, this->input_port_name);
+		else
+			dev = mix ? dm_config_find_device_port(mix, this->input_device) : NULL;
+	}
 	if (!dev)
 		spa_log_warn(this->log, NAME " input device %#x not found - "
 				"HAL keeps its current routing", this->input_device);
@@ -421,6 +445,607 @@ static void bt_sco_announce(struct impl *this, const dm_config_port *dev)
 }
 
 
+/* ------------------------------------------------------- USB in a call
+ *
+ * A call to a USB-C headset or DAC. The MediaTek HAL plays a call there itself
+ * (AudioUSBPhoneCallController): it opens the card's PCM on its own, and only
+ * once it knows which card that is. Android tells it when the device is
+ * plugged in, with the device type and the ALSA numbers:
+ *
+ *   connect=67108864;card=1;device=0           AUDIO_DEVICE_OUT_USB_HEADSET
+ *
+ * (hardware/audio.h: "USB devices use the ALSA card and device numbers in the
+ * form card=X;device=Y".) Nothing here ever did, so a call routed to
+ * output-usb_headset stayed on the earpiece.
+ *
+ * Two things stand in the way, in this order:
+ *
+ *   1. WirePlumber has the card (monitor.alsa, USB cards only). Asked through
+ *      org.freedesktop.ReserveDevice1.AudioN (droid-reserve.c), alsa.lua
+ *      destroys its device and gives the name up; it takes the card back
+ *      when we release the name (alsa.lua, "release-requested" and
+ *      "available").
+ *   2. Its nodes live in this process and close their PCM when the daemon
+ *      gets round to destroying them - after the name has moved, not
+ *      before. So the PCM itself is the gate (usb_pcm_busy), checked on a
+ *      timer until nothing has it open.
+ *
+ * Then connect, then the route. Until then a route to a USB port is only
+ * remembered (usb_route_ready); the call stays where the HAL put it. At the
+ * end, in reverse: route away (or mode normal), disconnect, and release once
+ * the PCM is closed - WirePlumber probes the card as soon as it has it back,
+ * and a PCM the HAL still holds would leave it without a profile.
+ *
+ * This reacts to the route and the mode it is given - which route a call
+ * takes is the policy's business. It only sends anything when a USB sound
+ * card really exists (/proc/asound/cardN/usbid): UBports sent the USB connect
+ * unconditionally on MediaTek and had calls routed to a USB device nobody had
+ * plugged in.
+ *
+ * The parameter and the card lookup are ported from Jolla's
+ * pulseaudio-modules-droid (LGPL-2.1+, Copyright (C) 2026 Jolla Mobile Ltd,
+ * Enni Hämäläinen; droid/pulseaudio-modules-droid in this repository):
+ * src/droid/module-droid-card.c, port_availability_changed_hook_callback()
+ * (connect=%u;card=%d;device=%d), and src/droid/droid-extusbdev.c,
+ * inspect_card() (the first PCM device of the card that plays or records).
+ * Jolla finds it by opening every PCM (snd_pcm_open), which fails while
+ * WirePlumber holds one; /proc/asound/pcm lists them either way and needs no
+ * libasound.
+ *
+ * Everything here runs on the main loop: node set_param, the timer, the
+ * D-Bus callbacks. Nothing on the data thread.
+ */
+
+#define USB_TICK_MS          100
+#define USB_WAIT_TICKS       80     /* 8 s for the card to be given up */
+#define USB_WATCH_MS         1000   /* while the HAL has it: still plugged in? */
+#define USB_RELEASE_TICKS    30     /* 3 s for the HAL to close it after the call */
+#define USB_MAX_PCM          32
+#define USB_MAX_SUB          8
+/* WirePlumber's ALSA cards reserve at -20 and let go to anything above. */
+#define USB_RESERVE_PRIORITY 0
+
+enum usb_state {
+	USB_IDLE,        /* no claim */
+	USB_RESERVING,   /* asked WirePlumber for the card */
+	USB_CLOSING,     /* waiting for the PCM to be closed */
+	USB_READY,       /* connect sent, the HAL may route there */
+	USB_FAILED,      /* given up, or the card went away; until the claims end */
+	USB_RELEASING,   /* no claim left: held until the HAL has closed the PCM */
+};
+
+struct usb_card {
+	int card, device;
+	bool playback, capture;     /* of that PCM device */
+	char usbid[16];             /* vendor:product - the same card, not just the same number */
+};
+
+/* Where the cards are listed. A test points this at a directory of its own. */
+static const char *usb_asound_dir = "/proc/asound";
+
+/* The card belongs to the HAL module, which the nodes share: one state for
+ * the process. */
+static struct {
+	enum usb_state state;
+	struct usb_card card;
+	unsigned claims[2];         /* [0] playback nodes, [1] capture nodes */
+	audio_devices_t type[2];    /* the device type the first claim asked for */
+	audio_devices_t sent[2];    /* connected and not disconnected yet; 0 = not */
+	unsigned ticks;
+	struct spa_log *log;
+	struct spa_loop_utils *utils;
+	struct spa_source *timer;
+	/* Made on the first USB call, kept: connecting blocks the main loop on
+	 * the bus (SPA's dbus support has no other way), once is enough. */
+	struct spa_dbus_connection *conn;
+	struct droid_reserve *reserve;
+} usb;
+
+static bool port_is_usb(const dm_config_port *dev)
+{
+	return dev && (dev->type == AUDIO_DEVICE_OUT_USB_DEVICE ||
+	               dev->type == AUDIO_DEVICE_OUT_USB_HEADSET ||
+	               dev->type == AUDIO_DEVICE_IN_USB_DEVICE ||
+	               dev->type == AUDIO_DEVICE_IN_USB_HEADSET);
+}
+
+static SPA_PRINTF_FUNC(3, 4) bool usb_path(char *path, size_t size, const char *fmt, ...)
+{
+	va_list a;
+	int n;
+
+	va_start(a, fmt);
+	n = vsnprintf(path, size, fmt, a);
+	va_end(a);
+	return n > 0 && (size_t) n < size;
+}
+
+/* The first line of a small proc file, without its newline; false if none. */
+static bool usb_read(char *buf, size_t size, const char *path)
+{
+	FILE *f = fopen(path, "re");
+	bool ok;
+
+	if (!f)
+		return false;
+	ok = fgets(buf, (int) size, f) != NULL;
+	fclose(f);
+	if (ok)
+		buf[strcspn(buf, "\n")] = '\0';
+	return ok;
+}
+
+/* snd-usb-audio is the only driver with a usbid file. The PCM device: the
+ * first of the card that plays or records, as in Jolla's inspect_card().
+ *
+ * From /proc/asound/pcm ("01-00: USB Audio : USB Audio : playback 1 :
+ * capture 1"), not the cardN/pcmMp directories: those need
+ * CONFIG_SND_VERBOSE_PROCFS, which the JP2601's kernel does not have. */
+static bool usb_card_inspect(int n, struct usb_card *c)
+{
+	char path[256], line[256];
+	FILE *f;
+
+	memset(c, 0, sizeof(*c));
+	c->card = n;
+	c->device = -1;
+	if (!usb_path(path, sizeof(path), "%s/card%d/usbid", usb_asound_dir, n) ||
+	    !usb_read(c->usbid, sizeof(c->usbid), path) ||
+	    !usb_path(path, sizeof(path), "%s/pcm", usb_asound_dir) ||
+	    !(f = fopen(path, "re")))
+		return false;
+	while (c->device < 0 && fgets(line, sizeof(line), f)) {
+		int card, dev;
+		if (sscanf(line, "%d-%d:", &card, &dev) != 2 || card != n ||
+		    dev < 0 || dev >= USB_MAX_PCM)
+			continue;
+		c->playback = strstr(line, " : playback ") != NULL;
+		c->capture = strstr(line, " : capture ") != NULL;
+		if (c->playback || c->capture)
+			c->device = dev;
+	}
+	fclose(f);
+	return c->device >= 0;
+}
+
+/* The USB card with the lowest number. */
+static int usb_card_find(struct usb_card *found)
+{
+	struct usb_card c;
+	struct dirent *e;
+	DIR *d;
+	int best = -1;
+
+	if (!(d = opendir(usb_asound_dir)))
+		return -errno;
+	while ((e = readdir(d))) {
+		int n;
+		if (strncmp(e->d_name, "card", 4) != 0 || !spa_atoi32(e->d_name + 4, &n, 10) ||
+		    n < 0 || (best >= 0 && n >= best))
+			continue;
+		if (usb_card_inspect(n, &c)) {
+			*found = c;
+			best = n;
+		}
+	}
+	closedir(d);
+	return best >= 0 ? 0 : -ENODEV;
+}
+
+/* Still there, and still the same device behind that number? */
+static bool usb_card_present(const struct usb_card *c)
+{
+	char path[256], id[sizeof(c->usbid)];
+
+	return usb_path(path, sizeof(path), "%s/card%d/usbid", usb_asound_dir, c->card) &&
+		usb_read(id, sizeof(id), path) && spa_streq(id, c->usbid);
+}
+
+/* The device nodes; a test points this elsewhere, and usb_open too. */
+static const char *usb_dev_dir = "/dev/snd";
+static int (*usb_open)(const char *path, int flags, ...) = open;
+
+/* Does anything still have the card's PCM open?
+ *
+ * With CONFIG_SND_VERBOSE_PROCFS ALSA says so itself: the substream's
+ * status file reads "closed". Without it (the JP2601) the only way to ask is
+ * to open the device node, non-blocking, and close it again: EBUSY is the
+ * answer. Jolla's inspect_card() opens the PCM the same way. Only done
+ * while the HAL has not been told the card, or has been told it is gone. */
+static bool usb_pcm_busy(const struct usb_card *c)
+{
+	static const char dirs[] = { 'p', 'c' };
+	char path[256], line[64];
+	size_t i;
+	int sub, fd;
+
+	for (i = 0; i < SPA_N_ELEMENTS(dirs); i++) {
+		bool told = false;
+
+		if (dirs[i] == 'p' ? !c->playback : !c->capture)
+			continue;
+		for (sub = 0; sub < USB_MAX_SUB; sub++) {
+			if (!usb_path(path, sizeof(path), "%s/card%d/pcm%d%c/sub%d/status",
+						usb_asound_dir, c->card, c->device, dirs[i], sub) ||
+			    !usb_read(line, sizeof(line), path))
+				continue;
+			told = true;
+			if (!spa_strstartswith(line, "closed"))
+				return true;
+		}
+		if (told || !usb_path(path, sizeof(path), "%s/pcmC%dD%d%c", usb_dev_dir,
+					c->card, c->device, dirs[i]))
+			continue;
+		if ((fd = usb_open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)) >= 0)
+			close(fd);
+		else if (errno == EBUSY)
+			return true;
+	}
+	return false;
+}
+
+/* connect=<audio_devices_t>;card=N;device=M, Jolla's format (%u, connect
+ * first). The HAL reads it with AudioParameter, by key. */
+static int usb_send(bool connect, audio_devices_t type)
+{
+	pa_droid_hw_module *hw = hw_module_keepalive;
+	char param[96];
+	int res;
+
+	snprintf(param, sizeof(param), "%s=%" PRIu32 ";card=%d;device=%d",
+			connect ? AUDIO_PARAMETER_DEVICE_CONNECT : AUDIO_PARAMETER_DEVICE_DISCONNECT,
+			(uint32_t) type, usb.card.card, usb.card.device);
+	if (hw == NULL) {
+		spa_log_warn(usb.log, NAME " no HAL module for \"%s\"", param);
+		return -EIO;
+	}
+	if ((res = pa_droid_set_parameters(hw, param)) < 0)
+		spa_log_warn(usb.log, NAME " the HAL refused \"%s\" (%d)", param, res);
+	else
+		spa_log_info(usb.log, NAME " USB card %d: %s", usb.card.card, param);
+	return res < 0 ? res : 0;
+}
+
+static void usb_connect_dir(int d)
+{
+	if (usb.claims[d] == 0 || usb.sent[d] != 0)
+		return;
+	if (usb_send(true, usb.type[d]) == 0)
+		usb.sent[d] = usb.type[d];
+}
+
+static void usb_disconnect_dir(int d)
+{
+	if (usb.sent[d] == 0)
+		return;
+	usb_send(false, usb.sent[d]);
+	usb.sent[d] = 0;
+}
+
+/* May the HAL be routed to this port now? Anything but USB, always. USB only
+ * after the connect: before it the HAL has no card to play the call on. */
+static bool usb_route_ready(const dm_config_port *dev)
+{
+	if (!port_is_usb(dev))
+		return true;
+	return usb.state == USB_READY &&
+		usb.sent[dev->role == DM_CONFIG_ROLE_SINK ? 0 : 1] != 0;
+}
+
+static void usb_timer_set(unsigned ms)
+{
+	struct timespec t = { ms / 1000, (long) (ms % 1000) * SPA_NSEC_PER_MSEC };
+
+	if (usb.timer)
+		spa_loop_utils_update_timer(usb.utils, usb.timer, &t, &t, false);
+}
+
+/* The reservation and the timer go; the claims and what was sent stay. */
+static void usb_let_go(void)
+{
+	if (usb.timer) {
+		spa_loop_utils_destroy_source(usb.utils, usb.timer);
+		usb.timer = NULL;
+	}
+	if (usb.reserve) {
+		droid_reserve_destroy(usb.reserve);
+		usb.reserve = NULL;
+	}
+}
+
+/* Back to no call at all. */
+static void usb_stop(void)
+{
+	usb_let_go();
+	usb.claims[0] = usb.claims[1] = 0;
+	memset(&usb.card, 0, sizeof(usb.card));
+	usb.state = USB_IDLE;
+	usb.ticks = 0;
+}
+
+/* The HAL is told the card is gone before WirePlumber may take it back. */
+static void usb_fail(const char *why)
+{
+	spa_log_error(usb.log, NAME " USB card %d: %s - the call stays off it",
+			usb.card.card, why);
+	usb_disconnect_dir(0);
+	usb_disconnect_dir(1);
+	usb.state = USB_FAILED;
+	usb_let_go();
+}
+
+/* What the call's USB card is doing, as the node property droid.usb-call:
+ * "waiting" (reservation, PCM), "connected", "failed" (given up, or
+ * unplugged: the policy has to move the call, alsa.lua will not tell it -
+ * its device was destroyed for the call), "off" (no claim). Only once the
+ * node has had a claim: an emitted key cannot be taken back. */
+static const char *usb_call_state(struct impl *this)
+{
+	if (this->usb_dir < 0)
+		return "off";
+	switch (usb.state) {
+	case USB_READY:  return "connected";
+	case USB_FAILED: return "failed";
+	default:         return "waiting";
+	}
+}
+
+static void usb_notify(struct impl *this)
+{
+	this->usb_announced = true;
+	this->info.change_mask |= SPA_NODE_CHANGE_MASK_PROPS;
+	emit_node_info(this, false);
+}
+
+/* Only from the timer, as usb_reroute. */
+static void usb_notify_all(void)
+{
+	unsigned i;
+
+	pthread_mutex_lock(&registry.lock);
+	for (i = 0; i < MAX_REG; i++)
+		if (registry.e[i].node && registry.e[i].node->usb_dir >= 0)
+			usb_notify(registry.e[i].node);
+	pthread_mutex_unlock(&registry.lock);
+}
+
+static dm_config_port *wanted_dev(struct impl *this)
+{
+	return this->wanted_route[0] ? port_by_route_name(this, this->wanted_route) : NULL;
+}
+
+/* A route that waited for the connect, applied now. */
+static void usb_route_self(struct impl *n)
+{
+	dm_config_port *dev;
+
+	if (n->usb_dir < 0 || !n->stream)
+		return;
+	dev = wanted_dev(n);
+	if (!port_is_usb(dev) || !usb_route_ready(dev))
+		return;
+	if (n->capture) {
+		if (!input_stream_alive(n) || !pa_droid_hw_set_input_device(n->stream, dev))
+			spa_log_warn(n->log, NAME " routing to \"%s\" failed", dev->name);
+		else
+			DIAG(n, "input device set: %s", dev->name);
+	} else if (pa_droid_stream_is_primary(n->stream)) {
+		if (pa_droid_stream_set_route(n->stream, dev) < 0)
+			spa_log_warn(n->log, NAME " routing to \"%s\" failed", dev->name);
+		else
+			DIAG(n, "route changed: %s", dev->name);
+	}
+}
+
+/* Every node whose route waited. Only from the timer: a route change can
+ * come in with the registry locked (droid_node_set_route). */
+static void usb_reroute(void)
+{
+	unsigned i;
+
+	pthread_mutex_lock(&registry.lock);
+	for (i = 0; i < MAX_REG; i++)
+		if (registry.e[i].node)
+			usb_route_self(registry.e[i].node);
+	pthread_mutex_unlock(&registry.lock);
+}
+
+/* The card is free: connect what is claimed. */
+static bool usb_advance(void)
+{
+	if (!usb_card_present(&usb.card)) {
+		usb_fail("unplugged before the call got to it");
+		return false;
+	}
+	if (usb_pcm_busy(&usb.card))
+		return false;
+	usb.state = USB_READY;
+	usb_connect_dir(0);
+	usb_connect_dir(1);
+	usb_timer_set(USB_WATCH_MS);
+	return true;
+}
+
+static void usb_on_timer(void *data, uint64_t expirations)
+{
+	enum usb_state before = usb.state;
+
+	switch (usb.state) {
+	case USB_RESERVING:
+	case USB_CLOSING:
+		if (usb.state == USB_CLOSING && usb_advance()) {
+			usb_reroute();
+			break;
+		}
+		if (usb.state != USB_FAILED && ++usb.ticks >= USB_WAIT_TICKS)
+			usb_fail(usb.state == USB_RESERVING
+					? "WirePlumber did not give it up"
+					: "its PCM is still open");
+		break;
+	case USB_READY:
+		/* The HAL must not keep a card number that is gone; the policy
+		 * learns it from droid.usb-call and moves the route. */
+		if (!usb_card_present(&usb.card))
+			usb_fail("unplugged");
+		break;
+	case USB_RELEASING:
+		if (usb_card_present(&usb.card) && usb_pcm_busy(&usb.card) &&
+		    ++usb.ticks < USB_RELEASE_TICKS)
+			break;
+		if (usb.ticks >= USB_RELEASE_TICKS)
+			spa_log_warn(usb.log, NAME " USB card %d: the HAL keeps its PCM "
+					"open after the call - handing it back anyway",
+					usb.card.card);
+		usb_stop();
+		return;   /* no claims, nobody to tell */
+	default:
+		break;
+	}
+	/* After this the timer may be gone, the state is what counts. */
+	if (usb.state != before)
+		usb_notify_all();
+}
+
+static void usb_on_acquired(void *data)
+{
+	if (usb.state == USB_RESERVING)
+		usb.state = USB_CLOSING;
+}
+
+/* Someone above WirePlumber's priority, or no WirePlumber at all: carry on
+ * if the PCM is closed anyway, the status file decides. */
+static void usb_on_denied(void *data)
+{
+	if (usb.state != USB_RESERVING)
+		return;
+	spa_log_warn(usb.log, NAME " USB card %d: not released over D-Bus - "
+			"waiting for its PCM to close", usb.card.card);
+	usb.state = USB_CLOSING;
+}
+
+static void usb_on_lost(void *data)
+{
+	spa_log_warn(usb.log, NAME " USB card %d: the reservation was taken away",
+			usb.card.card);
+}
+
+static const struct droid_reserve_events usb_reserve_events = {
+	.acquired = usb_on_acquired,
+	.denied = usb_on_denied,
+	.lost = usb_on_lost,
+};
+
+/* The first claim: the reservation and the timer. */
+static void usb_start(struct impl *this)
+{
+	void *dc = NULL;
+
+	usb.log = this->log;
+	usb.utils = this->main_utils;
+	usb.ticks = 0;
+	if (usb.utils && (usb.timer = spa_loop_utils_add_timer(usb.utils,
+					usb_on_timer, NULL)) != NULL)
+		usb_timer_set(USB_TICK_MS);
+
+	/* A connection the bus dropped hands out NULL: make a new one. */
+	if (this->dbus && usb.conn && !(dc = spa_dbus_connection_get(usb.conn))) {
+		spa_dbus_connection_destroy(usb.conn);
+		usb.conn = NULL;
+	}
+	if (this->dbus && !usb.conn && (usb.conn = spa_dbus_get_connection(this->dbus,
+					SPA_DBUS_TYPE_SESSION)) != NULL)
+		dc = spa_dbus_connection_get(usb.conn);
+	if (dc) {
+		char name[32];
+		snprintf(name, sizeof(name), "Audio%d", usb.card.card);
+		usb.reserve = droid_reserve_new(dc, name, "Tenrai call", USB_RESERVE_PRIORITY,
+				usb.log, &usb_reserve_events, NULL);
+		if (!usb.reserve)
+			spa_log_warn(usb.log, NAME " USB card %d: no reservation (%s)",
+					usb.card.card, spa_strerror(-errno));
+	} else {
+		spa_log_warn(usb.log, NAME " USB card %d: no D-Bus - WirePlumber is "
+				"not asked for it", usb.card.card);
+	}
+	usb.state = usb.reserve ? USB_RESERVING : USB_CLOSING;
+	spa_log_info(usb.log, NAME " call to USB card %d (%s), PCM device %d",
+			usb.card.card, usb.card.usbid, usb.card.device);
+}
+
+/* A node's call goes to a USB port. */
+static void usb_claim(struct impl *this, const dm_config_port *dev)
+{
+	int d = this->capture ? 1 : 0;
+	bool first = usb.claims[0] + usb.claims[1] == 0;
+
+	/* A new call while the last one's card is still being handed back:
+	 * start over, the card may be another one by now. */
+	if (first && usb.state == USB_RELEASING)
+		usb_stop();
+	if (first && usb_card_find(&usb.card) < 0) {
+		spa_log_warn(this->log, NAME " the call goes to \"%s\", but there is no "
+				"USB sound card in %s - the HAL is not told", dev->name,
+				usb_asound_dir);
+		return;
+	}
+	if (d == 0 ? !usb.card.playback : !usb.card.capture) {
+		spa_log_warn(this->log, NAME " USB card %d has no %s on PCM device %d - "
+				"\"%s\" is not connected", usb.card.card,
+				d ? "capture" : "playback", usb.card.device, dev->name);
+		if (first)
+			memset(&usb.card, 0, sizeof(usb.card));
+		return;
+	}
+	if (first)
+		usb_start(this);
+
+	this->usb_dir = d;
+	if (usb.claims[d]++ == 0)
+		usb.type[d] = dev->type;
+	if (usb.state == USB_READY)
+		usb_connect_dir(d);
+	else if (usb.state == USB_CLOSING && usb.timer == NULL)
+		usb_advance();   /* no main loop timer: this one chance */
+}
+
+/* The last claim of a direction disconnects it; the last of all lets the
+ * card go back to WirePlumber. */
+static void usb_unclaim(struct impl *this)
+{
+	int d = this->usb_dir;
+
+	if (d < 0)
+		return;
+	this->usb_dir = -1;
+	if (usb.claims[d] > 0 && --usb.claims[d] == 0)
+		usb_disconnect_dir(d);
+	if (usb.claims[0] + usb.claims[1] != 0)
+		return;
+	if (usb.state == USB_READY && usb.timer && usb_card_present(&usb.card) &&
+	    usb_pcm_busy(&usb.card)) {
+		usb.state = USB_RELEASING;
+		usb.ticks = 0;
+		usb_timer_set(USB_TICK_MS);
+		return;
+	}
+	usb_stop();
+}
+
+/* claim: before the route reaches the HAL, so the connect comes first.
+ * Otherwise: after, so the HAL is off the card before the disconnect. */
+static void usb_follow(struct impl *this, const dm_config_port *dev, bool claim)
+{
+	bool want = this->call_mode && port_is_usb(dev);
+	int before = this->usb_dir;
+
+	if (claim && want && this->usb_dir < 0)
+		usb_claim(this, dev);
+	else if (!claim && !want && this->usb_dir >= 0)
+		usb_unclaim(this);
+	if (this->usb_dir != before)
+		usb_notify(this);
+}
+
 /* Everything a fresh stream starts from: what the ring has handed over, what
  * the HAL has taken, and the failure counters that decide when to give up. */
 static void reset_counters(struct impl *this)
@@ -454,6 +1079,12 @@ static int hal_open_output(struct impl *this)
 	dev = this->wanted_route[0] ? port_by_route_name(this, this->wanted_route) : NULL;
 	if (!dev && this->wanted_port[0])
 		dev = dm_config_find_port(this->hw->enabled_module, this->wanted_port);
+	/* A USB port only after the HAL has been told about the card. */
+	if (dev && !usb_route_ready(dev)) {
+		DIAG(this, "\"%s\" waits for the USB card - opening on the default output",
+				dev->name);
+		dev = dm_config_default_output_device(this->hw->enabled_module);
+	}
 	if (!dev) {
 		if (this->wanted_route[0])
 			spa_log_warn(this->log, NAME " route \"%s\" is not available - "
@@ -1080,7 +1711,7 @@ static void emit_node_info(struct impl *this, bool full)
 	uint64_t old = full ? this->info.change_mask : 0;
 	/* props MUST be set: libpipewire-module-adapter passes info->props on to
 	 * pw_properties_update unchecked - NULL segfaults there. */
-	struct spa_dict_item items[6];
+	struct spa_dict_item items[7];
 	uint32_t n = 0;
 
 	/* "droid-hal" is the identifier PulseAudio's droid module uses.
@@ -1095,6 +1726,8 @@ static void emit_node_info(struct impl *this, bool full)
 	if (this->uplink_mute_state[0])
 		items[n++] = SPA_DICT_ITEM_INIT("droid.uplink-mute",
 				this->uplink_mute_state);
+	if (this->usb_announced)
+		items[n++] = SPA_DICT_ITEM_INIT("droid.usb-call", usb_call_state(this));
 	this->info.props = &SPA_DICT_INIT(items, n);
 
 	if (full)
@@ -1687,6 +2320,7 @@ static int impl_clear(struct spa_handle *handle)
 	struct impl *this = (struct impl *) handle;
 
 	registry_remove(this);
+	usb_unclaim(this);
 	timer_stop(this);
 	if (this->timer_added) {
 		spa_loop_remove_source(this->data_loop, &this->timer_source);
@@ -1738,6 +2372,10 @@ static int impl_init(const struct spa_handle_factory *factory,
 	this->log = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_Log);
 	this->data_loop = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_DataLoop);
 	this->data_system = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_DataSystem);
+	/* Both optional, both the main loop's: a USB card in a call, see usb_claim. */
+	this->dbus = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_DBus);
+	this->main_utils = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_LoopUtils);
+	this->usb_dir = -1;
 	if (!this->data_loop || !this->data_system) {
 		spa_log_error(this->log, NAME " DataLoop/DataSystem missing from the support array");
 		return -EINVAL;
@@ -2006,9 +2644,22 @@ static dm_config_port *port_by_route_name(struct impl *this, const char *route)
 	return NULL;
 }
 
+static int apply_route_to_hal(struct impl *this, const char *route);
+
 /* Apply a route. While the HAL is still closed the request is only
- * remembered and applied at the next hal_open(). */
+ * remembered and applied at the next hal_open(). A call to a USB port claims
+ * the card first and releases it after it has moved away, see usb_follow. */
 static int apply_route(struct impl *this, const char *route)
+{
+	int res;
+
+	usb_follow(this, port_by_route_name(this, route), true);
+	res = apply_route_to_hal(this, route);
+	usb_follow(this, wanted_dev(this), false);
+	return res;
+}
+
+static int apply_route_to_hal(struct impl *this, const char *route)
 {
 	dm_config_port *dev;
 	int res;
@@ -2066,6 +2717,11 @@ static int apply_route(struct impl *this, const char *route)
 
 	if (!this->stream) {
 		spa_log_info(this->log, NAME " route \"%s\" remembered (HAL still closed)", dev->name);
+		return 0;
+	}
+	if (!usb_route_ready(dev)) {
+		spa_log_info(this->log, NAME " route \"%s\" remembered until the HAL "
+				"knows the USB card", dev->name);
 		return 0;
 	}
 
@@ -2293,6 +2949,7 @@ static int apply_mode(struct impl *this, const char *mode)
 {
 	pa_droid_hw_module *hw;
 	audio_mode_t m;
+	bool was_call;
 	int res;
 
 	if (spa_streq(mode, "call"))
@@ -2315,8 +2972,14 @@ static int apply_mode(struct impl *this, const char *mode)
 
 		DIAG(this, "capture: audio mode %s", mode);
 		this->voip = voip;
+		this->call_mode = m == AUDIO_MODE_IN_CALL || voip;
+		usb_follow(this, wanted_dev(this), true);
 		if (m == AUDIO_MODE_NORMAL || (voip && changed))
 			reapply_audio_source(this);
+		/* Already connected (the playback side got there first): the
+		 * microphone the policy chose can follow at once. */
+		usb_route_self(this);
+		usb_follow(this, wanted_dev(this), false);
 		return 0;
 	}
 
@@ -2339,12 +3002,20 @@ static int apply_mode(struct impl *this, const char *mode)
 	if (!hw)
 		return 0;   /* module never loaded, the HAL is still in its own mode */
 
+	/* A call to USB: the HAL is told about the card before the call
+	 * starts, as Android does when the headset is plugged in. */
+	was_call = this->call_mode;
+	this->call_mode = m == AUDIO_MODE_IN_CALL || m == AUDIO_MODE_IN_COMMUNICATION;
+	usb_follow(this, wanted_dev(this), true);
+
 	/* Before the mode goes back: the next call must not start muted. */
 	if (m == AUDIO_MODE_NORMAL)
 		clear_uplink_mute(this);
 
 	if (!pa_droid_hw_set_mode(hw, m)) {
 		spa_log_warn(this->log, NAME " audio mode \"%s\" rejected", mode);
+		this->call_mode = was_call;
+		usb_follow(this, wanted_dev(this), false);
 		return -EIO;
 	}
 	this->in_call = m == AUDIO_MODE_IN_CALL;
@@ -2374,9 +3045,12 @@ static int apply_mode(struct impl *this, const char *mode)
 	    pa_droid_stream_is_primary(this->stream)) {
 		dm_config_port *dev = dm_config_find_port(this->hw->enabled_module,
 				this->wanted_port);
-		if (dev)
+		if (dev && usb_route_ready(dev))
 			pa_droid_stream_set_route(this->stream, dev);
 	}
+
+	/* Out of the call, or the call off USB: disconnect, give the card back. */
+	usb_follow(this, wanted_dev(this), false);
 
 	/* Call over and nothing to play: release the hardware again. */
 	if (m == AUDIO_MODE_NORMAL && this->mode_holds_hal) {
