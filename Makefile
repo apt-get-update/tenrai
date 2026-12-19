@@ -12,7 +12,8 @@ help:
 	@echo "make phone-install   copy it to PHONE and reinstall it (devel-su asks the password)"
 	@echo "make check           static, fast (shellcheck, luacheck, spa-json, tools), then make secrets; fails on a new finding"
 	@echo "make secrets         gitleaks: the git history, the changes and the new files (.gitleaksignore)"
-	@echo "make test            runs code on the PC: -fanalyzer, ASan/UBSan and TSan tests, fuzz corpus replay"
+	@echo "make test            runs code on the PC: -fanalyzer, ASan/UBSan and TSan tests, fuzz corpus replay,"
+	@echo "                     the call policy's USB routes, a USB DAC unplugged and plugged in again"
 	@echo "make fuzz            the two libFuzzer harnesses, 60 s each (new inputs: build/check/fuzz/)"
 	@echo "make check-baseline  accept the current findings as known (test/check.baseline; test-baseline: test/test.baseline)"
 	@echo "make clean           remove the build leftovers (the packages in RPMS/ stay)"
@@ -70,7 +71,8 @@ check-baseline:
 	BASELINE=1 test/check.sh check
 
 test:
-	@rc=0; test/check.sh test || rc=1; sh test/bt-switch.sh || rc=1; exit $$rc
+	@rc=0; test/check.sh test || rc=1; sh test/bt-switch.sh || rc=1; \
+	lua test/policy-usb.lua || rc=1; sh test/replug.sh || rc=1; exit $$rc
 
 test-baseline:
 	BASELINE=1 test/check.sh test

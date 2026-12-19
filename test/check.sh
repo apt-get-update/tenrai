@@ -4,7 +4,7 @@
 # test/check.sh check:
 #   tools        the tools `test` needs are installed
 #   scripts      shellcheck on the shell scripts
-#   lua          luacheck on droid.lua and policy.lua (WirePlumber's API names are globals)
+#   lua          luacheck on droid.lua, policy.lua and its test (WirePlumber's API names are globals)
 #   spa-json     the PipeWire/WirePlumber config files parse
 # test/check.sh test:
 #   gcc          our C with -Wall and -fanalyzer, native build (host PipeWire =
@@ -60,7 +60,7 @@ results() {
 sanitized() {
 	d=$1; n=$2; shift 2
 	setup "$d" droid/spa-droid "$@" || { notrun "$n"; return; }
-	if ! ninja -C "$d" test-droid-device test-droid-pcm test-compat > "$L/${d##*/}.log" 2>&1; then
+	if ! ninja -C "$d" test-droid-device test-droid-pcm test-droid-reserve test-compat > "$L/${d##*/}.log" 2>&1; then
 		notrun "$n" "build failed: $L/${d##*/}.log"
 		return
 	fi
@@ -87,7 +87,7 @@ if [ "$M" = check ]; then
 		luacheck --no-color --formatter plain --allow-defined-top --no-unused-args \
 			--globals Log Core Constraint Interest EventInterest Feature Pod SimpleEventHook \
 			SpaDevice Node ObjectManager Json Conf Settings Plugin Properties \
-			-- droid/wireplumber/droid.lua sailfish/policy.lua > "$L/luacheck.log" 2>&1
+			-- droid/wireplumber/droid.lua sailfish/policy.lua test/policy-usb.lua > "$L/luacheck.log" 2>&1
 		if [ $? -le 2 ]; then strip < "$L/luacheck.log" >> "$A"
 		else notrun luacheck "$L/luacheck.log"; fi
 	fi

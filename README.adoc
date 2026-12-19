@@ -41,6 +41,7 @@ Your apps and the phone stay the same. Tenrai swaps the middle: PipeWire in plac
 | 🔉 | Notifications and navigation lower the music; a call pauses it | ✅ | ✅
 | 🎙 | Recording, and choosing the mic | ✅ | ✅
 | 🌙 | Sound keeps playing with the screen off | ✅ | ✅
+| 🔌 | USB headphones and speakers work as soon as you plug them in — sound, volume keys and microphone, no setup | ❌ | ✅
 |===
 
 📞 Calls tried with Tenrai: Element X works; RustRX and xmatic work, with small issues still to tune.
