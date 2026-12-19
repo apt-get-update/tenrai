@@ -193,6 +193,8 @@ struct _WpSailfishPlugin
   guint owner_id, owner_id2;
   GList *peers;
   guint32 sink;
+  guint32 step_node;        /* where the volume step goes: a role loopback, or a Bluetooth sink */
+  gboolean sink_bt;         /* the default sink is a Bluetooth device */
   gchar *route;
   gchar *ohmd_sink;         /* ohmd's last sink device: the call screen's choice */
   struct steps media;
@@ -361,9 +363,9 @@ sink_gain (WpSailfishPlugin *self, gdouble *gain)
   gdouble vol;
   gboolean mute = FALSE;
 
-  if (!self->sink)
+  if (!self->step_node)
     return FALSE;
-  g_signal_emit_by_name (self->mixer, "get-volume", self->sink, &v);
+  g_signal_emit_by_name (self->mixer, "get-volume", self->step_node, &v);
   if (!v || !g_variant_lookup (v, "volume", "d", &vol))
     return FALSE;
   g_variant_lookup (v, "mute", "b", &mute);
@@ -396,14 +398,67 @@ set_sink_gain (WpSailfishPlugin *self, gdouble gain)
 {
   gboolean ok = FALSE;
 
-  if (!self->sink)
+  if (!self->step_node)
     return;
   if (mixer_cubic (self))
     gain = cbrt (gain);
-  g_signal_emit_by_name (self->mixer, "set-volume", self->sink,
+  g_signal_emit_by_name (self->mixer, "set-volume", self->step_node,
       g_variant_new_double (gain), &ok);
   if (!ok)
-    wp_notice_object (self, "volume not set on node %u", self->sink);
+    wp_notice_object (self, "volume not set on node %u", self->step_node);
+}
+
+/* A node's bound id by its node.name, 0 if it isn't there (yet). */
+static guint32
+node_id_by_name (WpSailfishPlugin *self, const gchar *name)
+{
+  g_autoptr (WpNode) node = wp_object_manager_lookup (self->nodes, WP_TYPE_NODE,
+      WP_CONSTRAINT_TYPE_PW_PROPERTY, "node.name", "=s", name, NULL);
+  return node ? wp_proxy_get_bound_id (WP_PROXY (node)) : 0;
+}
+
+/* The device itself stays at full volume when the step goes to a loopback:
+ * WirePlumber restores a saved per-route volume (often 0 %) on every route
+ * change, and at 0 % every role (alarm, ringtone, notification) would be
+ * silent, not only media, unlike PulseAudio where mainvolume only moves media. */
+static void
+keep_sink_full (WpSailfishPlugin *self)
+{
+  g_autoptr (GVariant) v = NULL;
+  gdouble vol = 1.0;
+  gboolean ok = FALSE;
+
+  if (!self->sink || self->step_node == self->sink)
+    return;
+  g_signal_emit_by_name (self->mixer, "get-volume", self->sink, &v);
+  if (v && g_variant_lookup (v, "volume", "d", &vol) && vol == 1.0)
+    return;
+  g_signal_emit_by_name (self->mixer, "set-volume", self->sink,
+      g_variant_new_double (1.0), &ok);
+  wp_info_object (self, "node %u back to full volume (was %.3f)", self->sink, vol);
+}
+
+/* Media steps move the multimedia loopback, an app's call (policy mode voip,
+ * which also switches load_steps to the VoIP steps) the communication
+ * loopback, so the call's own device follows the keys. A Bluetooth sink
+ * keeps the step on the device, so the headset's own volume stays in step
+ * (absolute volume). Returns whether the target changed. */
+static gboolean
+update_step_node (WpSailfishPlugin *self)
+{
+  guint32 id = 0;
+
+  if (!self->sink_bt)
+    id = node_id_by_name (self, (self->policy_mode && g_str_equal (self->policy_mode, "voip")) ?
+        "input.loopback.sink.role.communication" : "input.loopback.sink.role.multimedia");
+  if (!id)
+    id = self->sink;
+  if (id == self->step_node)
+    return FALSE;
+  wp_info_object (self, "volume step on node %u (default sink %u)", id, self->sink);
+  self->step_node = id;
+  keep_sink_full (self);
+  return TRUE;
 }
 
 /* --- the call's volume --- */
@@ -566,9 +621,15 @@ update_sink (WpSailfishPlugin *self)
   route = (api && g_str_equal (api, "bluez5")) ? "bta2dp" :
       (api && g_str_equal (api, "alsa")) ? "usbaudio" : self->mode ? self->mode : "ihf";
 
-  if (id == self->sink && self->route && g_str_equal (route, self->route))
+  self->sink_bt = api && g_str_equal (api, "bluez5");
+  if (id != self->sink) {
+    self->sink = id;
+    self->step_node = 0;
+  }
+  if (!update_step_node (self) && self->route && g_str_equal (route, self->route)) {
+    keep_sink_full (self);
     return;
-  self->sink = id;
+  }
   g_free (self->route);
   self->route = g_strdup (route);
   load_steps (self);
@@ -585,8 +646,10 @@ update_sink (WpSailfishPlugin *self)
 static void
 on_mixer_changed (WpPlugin *mixer, guint32 id, WpSailfishPlugin *self)
 {
-  if (id == self->sink)
+  if (id == self->step_node)
     update_step (self);
+  else if (id == self->sink)
+    keep_sink_full (self);
 }
 
 static void
@@ -2605,7 +2668,7 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
     g_signal_handlers_disconnect_by_data (self->defaults, self);
   g_clear_object (&self->mixer);
   g_clear_object (&self->defaults);
-  self->sink = 0;
+  self->sink = self->step_node = 0;
 
   wp_object_update_features (WP_OBJECT (self), 0, WP_PLUGIN_FEATURE_ENABLED);
 }
