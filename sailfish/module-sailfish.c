@@ -199,6 +199,8 @@ struct _WpSailfishPlugin
   gchar *ohmd_sink;         /* ohmd's last sink device: the call screen's choice */
   struct steps media;
   guint current;
+  guint media_step;         /* the media step this route had, to set on a loopback */
+  GHashTable *clamped;      /* routes whose saved step was held to the safe one this run */
   struct steps calls;       /* the call's steps on this route */
   guint call_step;
   WpState *state;           /* the call step per route, kept between runs */
@@ -256,6 +258,46 @@ param_value (const gchar *text, const gchar *key)
   return g_strndup (q + 1, e - q - 1);
 }
 
+static gboolean
+voip_mode (WpSailfishPlugin *self)
+{
+  return self->policy_mode && g_str_equal (self->policy_mode, "voip");
+}
+
+/* The media step's key in the saved state: per route, and apart in an app's
+ * call, whose steps are the VoIP ones. */
+static gchar *
+media_key (WpSailfishPlugin *self)
+{
+  return g_strdup_printf ("%s.%s", voip_mode (self) ? "voip" : "media", self->route);
+}
+
+static guint step_of (struct steps *s, gdouble gain);
+
+/* The media step this route was left at; a route never used starts at
+ * Jolla's level (x-maemo-route.table: -25 dB, -16 dB for VoIP), not at full.
+ * As Jolla's mainvolume, a saved step above the safe one is held to it the
+ * first time the route comes in a run. */
+static void
+load_media_step (WpSailfishPlugin *self)
+{
+  struct steps *s = &self->media;
+  g_autofree gchar *key = media_key (self);
+  const gchar *saved = self->saved ? wp_properties_get (self->saved, key) : NULL;
+  guint step;
+
+  if (saved)
+    step = MIN ((guint) atoi (saved), s->n - 1);
+  else
+    step = step_of (s, pow (10.0, (voip_mode (self) ? -16.0 : -25.0) / 20.0));
+  if (!g_hash_table_contains (self->clamped, key)) {
+    if (s->high && step >= s->high)
+      step = s->high - 1;
+    g_hash_table_add (self->clamped, g_steal_pointer (&key));
+  }
+  self->media_step = step;
+}
+
 static void
 load_steps (WpSailfishPlugin *self)
 {
@@ -310,8 +352,9 @@ load_steps (WpSailfishPlugin *self)
     if (h >= 1 && h < s->n)
       s->high = h;
   }
-  wp_info_object (self, "route %s: %u steps, high volume step %u, call step %u of %u",
-      self->route, s->n, s->high, self->call_step, c->n);
+  load_media_step (self);
+  wp_info_object (self, "route %s: %u steps, high volume step %u, media step %u, call step %u of %u",
+      self->route, s->n, s->high, self->media_step, self->call_step, c->n);
 }
 
 static void
@@ -394,18 +437,24 @@ step_of (struct steps *s, gdouble gain)
 }
 
 static void
-set_sink_gain (WpSailfishPlugin *self, gdouble gain)
+set_node_gain (WpSailfishPlugin *self, guint32 id, gdouble gain)
 {
   gboolean ok = FALSE;
 
-  if (!self->step_node)
+  if (!id)
     return;
   if (mixer_cubic (self))
     gain = cbrt (gain);
-  g_signal_emit_by_name (self->mixer, "set-volume", self->step_node,
+  g_signal_emit_by_name (self->mixer, "set-volume", id,
       g_variant_new_double (gain), &ok);
   if (!ok)
-    wp_notice_object (self, "volume not set on node %u", self->step_node);
+    wp_notice_object (self, "volume not set on node %u", id);
+}
+
+static void
+set_sink_gain (WpSailfishPlugin *self, gdouble gain)
+{
+  set_node_gain (self, self->step_node, gain);
 }
 
 /* A node's bound id by its node.name, 0 if it isn't there (yet). */
@@ -417,6 +466,27 @@ node_id_by_name (WpSailfishPlugin *self, const gchar *name)
   return node ? wp_proxy_get_bound_id (WP_PROXY (node)) : 0;
 }
 
+#define MEDIA_LOOPBACK "input.loopback.sink.role.multimedia"
+#define CALL_LOOPBACK "input.loopback.sink.role.communication"
+
+/* A node at full volume, unless it already is. */
+static void
+hold_full (WpSailfishPlugin *self, guint32 id)
+{
+  g_autoptr (GVariant) v = NULL;
+  gdouble vol = 1.0;
+  gboolean ok = FALSE;
+
+  if (!id)
+    return;
+  g_signal_emit_by_name (self->mixer, "get-volume", id, &v);
+  if (v && g_variant_lookup (v, "volume", "d", &vol) && vol == 1.0)
+    return;
+  g_signal_emit_by_name (self->mixer, "set-volume", id,
+      g_variant_new_double (1.0), &ok);
+  wp_info_object (self, "node %u back to full volume (was %.3f)", id, vol);
+}
+
 /* The device itself stays at full volume when the step goes to a loopback:
  * WirePlumber restores a saved per-route volume (often 0 %) on every route
  * change, and at 0 % every role (alarm, ringtone, notification) would be
@@ -424,18 +494,8 @@ node_id_by_name (WpSailfishPlugin *self, const gchar *name)
 static void
 keep_sink_full (WpSailfishPlugin *self)
 {
-  g_autoptr (GVariant) v = NULL;
-  gdouble vol = 1.0;
-  gboolean ok = FALSE;
-
-  if (!self->sink || self->step_node == self->sink)
-    return;
-  g_signal_emit_by_name (self->mixer, "get-volume", self->sink, &v);
-  if (v && g_variant_lookup (v, "volume", "d", &vol) && vol == 1.0)
-    return;
-  g_signal_emit_by_name (self->mixer, "set-volume", self->sink,
-      g_variant_new_double (1.0), &ok);
-  wp_info_object (self, "node %u back to full volume (was %.3f)", self->sink, vol);
+  if (self->step_node != self->sink)
+    hold_full (self, self->sink);
 }
 
 /* Media steps move the multimedia loopback, an app's call (policy mode voip,
@@ -449,15 +509,13 @@ update_step_node (WpSailfishPlugin *self)
   guint32 id = 0;
 
   if (!self->sink_bt)
-    id = node_id_by_name (self, (self->policy_mode && g_str_equal (self->policy_mode, "voip")) ?
-        "input.loopback.sink.role.communication" : "input.loopback.sink.role.multimedia");
+    id = node_id_by_name (self, voip_mode (self) ? CALL_LOOPBACK : MEDIA_LOOPBACK);
   if (!id)
     id = self->sink;
   if (id == self->step_node)
     return FALSE;
   wp_info_object (self, "volume step on node %u (default sink %u)", id, self->sink);
   self->step_node = id;
-  keep_sink_full (self);
   return TRUE;
 }
 
@@ -535,6 +593,19 @@ set_call_step (WpSailfishPlugin *self, guint step)
   wp_properties_setf (self->saved, key, "%u", step);
   wp_state_save_after_timeout (self->state, core, self->saved);
   send_call_volume (self);
+}
+
+/* The user's media step on a loopback, kept for this route. Only a step set
+ * over MainVolume2 is saved: a restore must not count as the user's choice. */
+static void
+set_media_step (WpSailfishPlugin *self, guint step)
+{
+  g_autoptr (WpCore) core = wp_object_get_core (WP_OBJECT (self));
+  g_autofree gchar *key = media_key (self);
+
+  self->media_step = step;
+  wp_properties_setf (self->saved, key, "%u", step);
+  wp_state_save_after_timeout (self->state, core, self->saved);
 }
 
 /* --- signals to the peers that listen --- */
@@ -635,10 +706,23 @@ update_sink (WpSailfishPlugin *self)
   load_steps (self);
   send_call_volume (self);
   check_listening (self);
-  self->current = G_MAXUINT;
-  update_step (self);
-  if (self->current == G_MAXUINT)
-    self->current = 0;
+  if (self->step_node != self->sink) {
+    /* A loopback: this route's own step on it first, then the device to full. */
+    self->current = self->media_step;
+    set_sink_gain (self, self->media.gain[self->current]);
+    keep_sink_full (self);
+  } else {
+    /* The device takes the step (Bluetooth: absolute volume); the loopbacks
+     * on its path pass media through at full. */
+    if (self->sink_bt) {
+      hold_full (self, node_id_by_name (self, MEDIA_LOOPBACK));
+      hold_full (self, node_id_by_name (self, CALL_LOOPBACK));
+    }
+    self->current = G_MAXUINT;
+    update_step (self);
+    if (self->current == G_MAXUINT)
+      self->current = 0;
+  }
   emit_steps (self);
   emit_high_volume (self);
 }
@@ -704,6 +788,8 @@ mv_set_property (GDBusConnection *c, const gchar *sender, const gchar *path,
   if (!call_steps_active (self)) {
     self->current = step;
     set_sink_gain (self, self->media.gain[step]);
+    if (self->step_node != self->sink)
+      set_media_step (self, step);
   } else if (!self->emergency) {
     set_call_step (self, step);
   }
@@ -2534,6 +2620,7 @@ wp_sailfish_plugin_enable (WpPlugin *plugin, WpTransition *transition)
   load_safe_modes (self);
   self->state = wp_state_new (NAME);
   self->saved = wp_state_load (self->state);
+  self->clamped = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   self->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) entry_free);
   load_entries (self);
   {
@@ -2635,6 +2722,7 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
   g_clear_pointer (&self->media_state, g_free);
   self->call = self->voip = self->emergency = self->playing = self->bt = FALSE;
   g_clear_pointer (&self->saved, wp_properties_unref);
+  g_clear_pointer (&self->clamped, g_hash_table_unref);
   g_clear_object (&self->state);
   g_clear_pointer (&self->safe_modes, g_strfreev);
   g_clear_pointer (&self->listen_roles, g_strfreev);

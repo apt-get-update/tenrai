@@ -29,6 +29,7 @@
 --                                not the phone's (default false)
 
 cutils = require ("common-utils")
+lutils = require ("linking-utils")
 log = Log.open_topic ("s-tenrai")
 
 CALL_ROLES = { Communication = true, Phone = true, voip = true }
@@ -492,6 +493,38 @@ SimpleEventHook {
       log:info (string.format ("tenrai: the app's route %s, %s", appOut, appMic))
       reselect ()
     end
+  end
+}:register ()
+
+-- A media stream pinned to the phone's own sink (by the app, or a move) goes
+-- through the multimedia loopback like the rest: the volume step is on the
+-- loopback, and droid-sink itself stays at full volume (module-sailfish).
+MEDIA_ROLES = { Multimedia = true, Music = true, Movie = true, Game = true,
+                Production = true, ["x-maemo"] = true }
+
+SimpleEventHook {
+  name = "tenrai/media-unpin",
+  after = "linking/find-defined-target",
+  before = "linking/find-media-role-target",
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "=", "select-target" },
+    },
+  },
+  execute = function (event)
+    local target = event:get_data ("target")
+    local si = event:get_subject ()
+    local props = si.properties
+    if not target or target.properties ["node.name"] ~= "droid-sink" or
+        props ["node.link-group"] or not MEDIA_ROLES [props ["media.role"]] then
+      return
+    end
+    local flags = lutils:get_flags (si.id)
+    flags.has_defined_target = false
+    flags.has_node_defined_target = false
+    event:set_data ("target", nil)
+    log:info (si, "tenrai: " .. tostring (props ["node.name"]) ..
+        " pinned to droid-sink, through the media loopback")
   end
 }:register ()
 

@@ -94,6 +94,12 @@ local env = setmetatable ({
   Pod = { Object = function (t) return t end },
   Core = { timeout_add = function () return { destroy = function () end } end },
   require = function (name)
+    if name == "linking-utils" then
+      return { flags = {}, get_flags = function (self, id)
+        self.flags [id] = self.flags [id] or {}
+        return self.flags [id]
+      end }
+    end
     assert (name == "common-utils")
     return {
       parseParam = function (p, id) return p.id == id and p or nil end,
@@ -313,6 +319,36 @@ if selected ["0"] == "{index:6}" and selected ["1"] == "{index:10}" then
 else
   failed = failed + 1
   print ("FAIL  select-routes: " .. tostring (selected ["0"]) .. ", " .. tostring (selected ["1"]))
+end
+
+-- A media stream pinned to droid-sink loses the pin (the role hook then picks
+-- the media loopback, where the volume step is); calls, alarms and the role
+-- loopbacks' own streams keep theirs.
+local function unpin (props, target)
+  local data = { target = { properties = { ["node.name"] = target } } }
+  hooks ["tenrai/media-unpin"].execute ({
+    get_subject = function () return { id = 7, properties = props } end,
+    get_data = function (_, k) return data [k] end,
+    set_data = function (_, k, v) data [k] = v end,
+  })
+  return data.target == nil
+end
+for _, c in ipairs {
+  { "music pinned to droid-sink: through the media loopback",
+    { ["media.role"] = "Music" }, "droid-sink", true },
+  { "a call pinned to droid-sink keeps it", { ["media.role"] = "Communication" }, "droid-sink", false },
+  { "an alarm pinned to droid-sink keeps it", { ["media.role"] = "Alarm" }, "droid-sink", false },
+  { "a role loopback's stream keeps droid-sink",
+    { ["media.role"] = "Multimedia", ["node.link-group"] = "x" }, "droid-sink", false },
+  { "music pinned to the DAC keeps it", { ["media.role"] = "Music" }, "alsa_output.usb", false },
+} do
+  run = run + 1
+  if unpin (c [2], c [3]) == c [4] then
+    print ("ok    " .. c [1])
+  else
+    failed = failed + 1
+    print ("FAIL  " .. c [1])
+  end
 end
 
 print (string.format ("%d of %d passed", run - failed, run))
