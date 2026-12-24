@@ -72,7 +72,7 @@ check-baseline:
 
 test:
 	@rc=0; test/check.sh test || rc=1; sh test/bt-switch.sh || rc=1; \
-	lua test/policy-usb.lua || rc=1; sh test/replug.sh || rc=1; exit $$rc
+	lua test/policy-usb.lua || rc=1; sh test/replug.sh || rc=1; sh test/alarm.sh || rc=1; exit $$rc
 
 test-baseline:
 	BASELINE=1 test/check.sh test
