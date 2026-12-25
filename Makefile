@@ -2,7 +2,7 @@
 # PHONE: ssh host of the phone (default jolla).
 PHONE ?= jolla
 
-.PHONY: help deps build docs package phone phone-install check check-baseline test test-baseline fuzz secrets clean
+.PHONY: help deps build docs package phone phone-install check check-baseline test test-baseline sim fuzz secrets clean
 
 help:
 	@echo "make deps            the fdk-aac, PipeWire and WirePlumber RPMs, with sfdk (into */RPMS)"
@@ -13,7 +13,8 @@ help:
 	@echo "make check           static, fast (shellcheck, luacheck, spa-json, tools), then make secrets; fails on a new finding"
 	@echo "make secrets         gitleaks: the git history, the changes and the new files (.gitleaksignore)"
 	@echo "make test            runs code on the PC: -fanalyzer, ASan/UBSan and TSan tests, fuzz corpus replay,"
-	@echo "                     the call policy's USB routes, a USB DAC unplugged and plugged in again"
+	@echo "                     the call policy's USB routes, a USB DAC unplugged and plugged in again, make sim"
+	@echo "make sim             all of Tenrai on a fake phone, no sound; CASE=call for one (test/phone-sim.sh -l lists them)"
 	@echo "make fuzz            the two libFuzzer harnesses, 60 s each (new inputs: build/check/fuzz/)"
 	@echo "make check-baseline  accept the current findings as known (test/check.baseline; test-baseline: test/test.baseline)"
 	@echo "make clean           remove the build leftovers (the packages in RPMS/ stay)"
@@ -72,7 +73,11 @@ check-baseline:
 
 test:
 	@rc=0; test/check.sh test || rc=1; sh test/bt-switch.sh || rc=1; \
-	lua test/policy-usb.lua || rc=1; sh test/replug.sh || rc=1; sh test/alarm.sh || rc=1; exit $$rc
+	lua test/policy-usb.lua || rc=1; sh test/replug.sh || rc=1; sh test/alarm.sh || rc=1; \
+	test/phone-sim.sh || rc=1; exit $$rc
+
+sim:
+	test/phone-sim.sh $(CASE)
 
 test-baseline:
 	BASELINE=1 test/check.sh test

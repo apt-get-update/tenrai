@@ -94,7 +94,7 @@ if [ "$M" = check ]; then
 
 	echo "spa-json"
 	if have spa-json-dump; then
-		for f in $(git ls-files -co --exclude-standard '*.conf'); do
+		for f in $(git ls-files -co --exclude-standard '*.conf' ':!test/phone-sim/root'); do
 			spa-json-dump "$f" >/dev/null 2>"$L/json" ||
 				echo "$f: spa-json: $(head -n 1 "$L/json")" >> "$A"
 		done

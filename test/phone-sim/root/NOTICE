@@ -1,0 +1,11 @@
+The files the fake phone of test/phone-sim.sh finds on its disk.
+
+vendor/etc/audio_policy_configuration.xml
+  From the JP2601 (Sailfish OS 5.2), without its xi:include lines: the Android Open Source
+  Project's audio policy with MediaTek's ports. Apache License 2.0, see its header.
+
+var/lib/nemo-pulseaudio-parameters, etc/pulse/mainvolume-listening-time-notifier.conf
+  The volume steps and limits of the JP2601, written out as data.
+
+etc/pulse/xpolicy.conf
+  Written for the test.

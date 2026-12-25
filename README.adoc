@@ -80,6 +80,7 @@ make package           # RPMS/tenrai-*.rpm
 make phone-install PHONE=defaultuser@192.168.2.15   # copy and install over ssh (the phone's USB address)
 make check             # lint, analyzer, secrets
 make test              # tests on the PC
+make sim               # only the fake phone: calls, Bluetooth, headphones, alarms, volume, crashes
 ----
 
 `make help` lists all the targets; `make docs` redraws the pictures.
@@ -91,4 +92,5 @@ Tenrai's own code is under the WTFPL (`LICENSE`). These parts keep their own lic
 * `droid/spa-droid/` and `droid/wireplumber/droid.lua`: from https://github.com/misc-de/furios_pipewire[furios_pipewire] (MIT).
 * `droid/pulseaudio-modules-droid/`: Jolla's droid code (LGPL-2.1), built into the plugin: see `droid/spa-droid/NOTICE`.
 * `droid/android-headers/`: AOSP 16 headers (Apache-2.0).
+* `test/phone-sim/root/vendor/`: the phone's audio policy file for the tests (Apache-2.0): see `test/phone-sim/root/NOTICE`.
 * `pipewire/`, `wireplumber/`, `fdk-aac/`: the upstream sources (submodules), under their own licences.
