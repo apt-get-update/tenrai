@@ -376,17 +376,17 @@ static void collect_routes(struct impl *this)
 		r->dir = output ? SPA_DIRECTION_OUTPUT : SPA_DIRECTION_INPUT;
 		r->device = output ? DEV_SINK : DEV_SOURCE;
 		r->priority = route_priority(port->type);
-		/* Wired accessories count as not connected. That is not arbitrary
-		 * but what PulseAudio reports on this device as well - there is no
-		 * jack detection here (/sys/class/extcon only lists USB). And it
-		 * matters: with droid cards callaudiod grabs the headset as soon as
-		 * it is not marked unavailable - during a call the audio would then
-		 * end up nowhere instead of on the earpiece. */
+		/* Wired accessories: unknown, as the synthetic Bluetooth routes -
+		 * selectable, never picked by itself. There is no jack detection
+		 * here; module-sailfish reads the jack and policy.lua picks the
+		 * route. Not "no": WirePlumber takes a sink whose active route is
+		 * unavailable out of the default ones, and with headphones in, the
+		 * music went to the 16 kHz VoIP sink. */
 		switch (port->type) {
 		case AUDIO_DEVICE_OUT_WIRED_HEADSET:
 		case AUDIO_DEVICE_OUT_WIRED_HEADPHONE:
 		case AUDIO_DEVICE_IN_WIRED_HEADSET:
-			r->available = SPA_PARAM_AVAILABILITY_no;
+			r->available = SPA_PARAM_AVAILABILITY_unknown;
 			break;
 		default:
 			r->available = SPA_PARAM_AVAILABILITY_yes;

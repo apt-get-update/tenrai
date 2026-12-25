@@ -126,7 +126,7 @@ local function droid (without)
   for i, name in ipairs (ROUTES) do
     if name ~= without then
       table.insert (enum, { id = "EnumRoute", index = i, name = name,
-        available = name:find ("wired") and "no" or "yes",
+        available = name:find ("wired") and "unknown" or "yes",
         devices = { name:find ("^output") and 0 or 1 }, profiles = { 1, 2, 3 } })
     end
   end

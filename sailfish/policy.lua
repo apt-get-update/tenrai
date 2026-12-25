@@ -248,7 +248,14 @@ appOut, appMic = nil, nil
 -- set by someone else.
 lastOut, lastMic = nil, nil
 
+-- The card has no jack detection (droid-device.c says "unknown" for its wired
+-- routes): for them the jack decides.
+WIRED = { [HEADSET] = true, [HEADPHONE] = true, [HEADSET_MIC] = true }
+
 function available (name)
+  if WIRED [name] and (meta ("jack") or "none") == "none" then
+    return false
+  end
   local card = droidCard ()
   if card then
     for p in card:iterate_params ("EnumRoute") do
@@ -466,8 +473,11 @@ SimpleEventHook {
 -- An app in a call sets a port (pipewire-pulse sets the Route with save =
 -- true; WirePlumber's own routes have save = false): keep its choice. A
 -- volume change on the route is saved too, but on the route already there.
+-- Before WirePlumber's own hook: that one selects the routes again at once,
+-- and the app's choice would be gone before it is read here.
 SimpleEventHook {
   name = "tenrai/app-route",
+  before = "device/store-or-restore-routes",
   interests = {
     EventInterest {
       Constraint { "event.type", "=", "device-params-changed" },

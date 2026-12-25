@@ -187,7 +187,7 @@ struct _WpSailfishPlugin
   gint keepalive_period;    /* s, as mce asks */
   WpImplMetadata *meta;     /* "tenrai": the state for policy.lua, and its mode */
   gchar *policy_mode;       /* policy.lua's mode: call, voip, normal */
-  GPtrArray *paused;        /* the MPRIS players a call paused */
+  GPtrArray *paused;        /* the players a call paused (struct player) */
   gchar *policy_media;      /* ohmd's media_state */
   gchar *address, *socket_path;
   guint owner_id, owner_id2;
@@ -291,8 +291,12 @@ load_media_step (WpSailfishPlugin *self)
   else
     step = step_of (s, pow (10.0, (voip_mode (self) ? -16.0 : -25.0) / 20.0));
   if (!g_hash_table_contains (self->clamped, key)) {
-    if (s->high && step >= s->high)
+    if (s->high && step >= s->high) {
+      /* Kept, too: the steps load again within a run (a new sink, a call),
+       * and the loud one must not come back then. */
       step = s->high - 1;
+      wp_properties_setf (self->saved, key, "%u", step);
+    }
     g_hash_table_add (self->clamped, g_steal_pointer (&key));
   }
   self->media_step = step;
@@ -2141,10 +2145,34 @@ on_card_added (WpObjectManager *om, WpPipewireObject *card, WpSailfishPlugin *se
   on_card_params (card, "Route", self);
 }
 
-/* --- music stops in a call and comes back after (MPRIS) ---
- * The call's role corks the music's link; the player itself is told too, so
- * that it shows paused and does not run on in silence. Only the players this
- * paused play again. */
+/* --- the music players (MPRIS) ---
+ * In a call the call's role corks the music's link; the player itself is told
+ * too, so that it shows paused and does not run on in silence. After the call
+ * only the players this paused play again, and not one the user played or
+ * stopped meanwhile. Headphones pulled out: the players pause, and stay so. */
+
+#define MPRIS_PATH "/org/mpris/MediaPlayer2"
+#define MPRIS_PLAYER "org.mpris.MediaPlayer2.Player"
+#define DBUS "org.freedesktop.DBus"
+
+struct player {
+  WpSailfishPlugin *self;
+  gchar *owner;             /* its unique bus name */
+  gboolean resume;          /* paused for a call: plays after it */
+  gboolean told;            /* it said Paused since */
+  GDBusConnection *bus;
+  guint sub;
+};
+
+static void
+player_free (struct player *p)
+{
+  if (p->sub)
+    g_dbus_connection_signal_unsubscribe (p->bus, p->sub);
+  g_clear_object (&p->bus);
+  g_free (p->owner);
+  g_free (p);
+}
 
 static gboolean
 in_call (WpSailfishPlugin *self)
@@ -2153,25 +2181,39 @@ in_call (WpSailfishPlugin *self)
 }
 
 static void
-mpris_call (const gchar *name, const gchar *method)
+player_call (struct player *p, const gchar *method)
 {
-  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-
-  if (bus)
-    g_dbus_connection_call (bus, name, "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player", method, NULL, NULL,
-        G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+  g_dbus_connection_call (p->bus, p->owner, MPRIS_PATH, MPRIS_PLAYER, method, NULL, NULL,
+      G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
 }
 
-struct player {
-  WpSailfishPlugin *self;
-  gchar *name;
-};
+/* A player paused for a call changed: the user's own play or stop makes it theirs. */
+static void
+on_player_changed (GDBusConnection *bus, const gchar *sender, const gchar *path,
+    const gchar *iface, const gchar *signal, GVariant *args, gpointer data)
+{
+  struct player *p = data;
+  g_autoptr (GVariant) changed = NULL;
+  const gchar *status;
+
+  if (!g_variant_is_of_type (args, G_VARIANT_TYPE ("(sa{sv}as)")))
+    return;
+  changed = g_variant_get_child_value (args, 1);
+  if (!g_variant_lookup (changed, "PlaybackStatus", "&s", &status))
+    return;
+  if (g_str_equal (status, "Paused")) {
+    p->told = TRUE;
+  } else if (p->told) {
+    wp_info_object (p->self, "call: %s is the user's again (%s)", p->owner, status);
+    g_ptr_array_remove (p->self->paused, p);
+  }
+}
 
 static void
 on_player_status (GObject *bus, GAsyncResult *res, gpointer data)
 {
   struct player *p = data;
+  WpSailfishPlugin *self = p->self;
   g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), res, NULL);
   g_autoptr (GVariant) v = NULL;
 
@@ -2179,60 +2221,95 @@ on_player_status (GObject *bus, GAsyncResult *res, gpointer data)
     g_variant_get (r, "(v)", &v);
   /* The call may be over by now. */
   if (v && g_variant_is_of_type (v, G_VARIANT_TYPE_STRING) &&
-      g_str_equal (g_variant_get_string (v, NULL), "Playing") && in_call (p->self)) {
-    wp_info_object (p->self, "call: pausing %s", p->name);
-    mpris_call (p->name, "Pause");
-    g_ptr_array_add (p->self->paused, g_steal_pointer (&p->name));
-  }
-  g_object_unref (p->self);
-  g_free (p->name);
-  g_free (p);
-}
-
-static void
-on_bus_names (GObject *bus, GAsyncResult *res, gpointer data)
-{
-  WpSailfishPlugin *self = data;
-  g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), res, NULL);
-  g_autoptr (GVariantIter) names = NULL;
-  const gchar *name;
-
-  if (r && in_call (self)) {
-    g_variant_get (r, "(as)", &names);
-    while (g_variant_iter_next (names, "&s", &name)) {
-      struct player *p;
-
-      if (!g_str_has_prefix (name, "org.mpris.MediaPlayer2."))
-        continue;
-      p = g_new0 (struct player, 1);
-      p->self = g_object_ref (self);
-      p->name = g_strdup (name);
-      g_dbus_connection_call (G_DBUS_CONNECTION (bus), name, "/org/mpris/MediaPlayer2",
-          "org.freedesktop.DBus.Properties", "Get",
-          g_variant_new ("(ss)", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"),
-          G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_player_status, p);
+      g_str_equal (g_variant_get_string (v, NULL), "Playing") &&
+      (!p->resume || in_call (self))) {
+    wp_info_object (self, "%s: pausing %s", p->resume ? "call" : "unplugged", p->owner);
+    if (p->resume) {
+      p->sub = g_dbus_connection_signal_subscribe (p->bus, p->owner,
+          DBUS ".Properties", "PropertiesChanged", MPRIS_PATH, MPRIS_PLAYER,
+          G_DBUS_SIGNAL_FLAGS_NONE, on_player_changed, p, NULL);
+      g_ptr_array_add (self->paused, p);
     }
+    player_call (p, "Pause");
+    if (p->resume)
+      p = NULL;
   }
+  if (p)
+    player_free (p);
   g_object_unref (self);
 }
 
 static void
-pause_players (WpSailfishPlugin *self)
+on_player_owner (GObject *bus, GAsyncResult *res, gpointer data)
+{
+  struct player *p = data;
+  g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), res, NULL);
+
+  if (!r) {
+    g_object_unref (p->self);
+    player_free (p);
+    return;
+  }
+  g_variant_get (r, "(s)", &p->owner);
+  g_dbus_connection_call (p->bus, p->owner, MPRIS_PATH, DBUS ".Properties", "Get",
+      g_variant_new ("(ss)", MPRIS_PLAYER, "PlaybackStatus"), G_VARIANT_TYPE ("(v)"),
+      G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_player_status, p);
+}
+
+struct pause {
+  WpSailfishPlugin *self;
+  gboolean resume;
+};
+
+static void
+on_bus_names (GObject *bus, GAsyncResult *res, gpointer data)
+{
+  g_autofree struct pause *all = data;
+  g_autoptr (WpSailfishPlugin) self = all->self;
+  g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), res, NULL);
+  g_autoptr (GVariantIter) names = NULL;
+  const gchar *name;
+
+  if (!r)
+    return;
+  g_variant_get (r, "(as)", &names);
+  while (g_variant_iter_next (names, "&s", &name)) {
+    struct player *p;
+
+    if (!g_str_has_prefix (name, "org.mpris.MediaPlayer2."))
+      continue;
+    p = g_new0 (struct player, 1);
+    p->self = g_object_ref (self);
+    p->resume = all->resume;
+    p->bus = g_object_ref (G_DBUS_CONNECTION (bus));
+    g_dbus_connection_call (p->bus, DBUS, "/org/freedesktop/DBus", DBUS, "GetNameOwner",
+        g_variant_new ("(s)", name), G_VARIANT_TYPE ("(s)"),
+        G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_player_owner, p);
+  }
+}
+
+/* Pause what plays; resume: until the call is over. */
+static void
+pause_players (WpSailfishPlugin *self, gboolean resume)
 {
   g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  struct pause *all;
 
-  if (bus)
-    g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-        "org.freedesktop.DBus", "ListNames", NULL, G_VARIANT_TYPE ("(as)"),
-        G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_bus_names, g_object_ref (self));
+  if (!bus)
+    return;
+  all = g_new0 (struct pause, 1);
+  all->self = g_object_ref (self);
+  all->resume = resume;
+  g_dbus_connection_call (bus, DBUS, "/org/freedesktop/DBus", DBUS, "ListNames",
+      NULL, G_VARIANT_TYPE ("(as)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_bus_names, all);
 }
 
 static void
 resume_players (WpSailfishPlugin *self)
 {
   for (guint i = 0; i < self->paused->len; i++) {
-    wp_info_object (self, "call over: playing %s", (gchar *) self->paused->pdata[i]);
-    mpris_call (self->paused->pdata[i], "Play");
+    wp_info_object (self, "call over: playing %s", ((struct player *) self->paused->pdata[i])->owner);
+    player_call (self->paused->pdata[i], "Play");
   }
   g_ptr_array_set_size (self->paused, 0);
 }
@@ -2249,7 +2326,7 @@ set_policy_mode (WpSailfishPlugin *self, const gchar *mode)
   self->policy_mode = g_strdup (mode);
   wp_info_object (self, "policy: %s", mode);
   if (in_call (self) && !was)
-    pause_players (self);
+    pause_players (self, TRUE);
   else if (!in_call (self) && was)
     resume_players (self);
   g_clear_pointer (&self->route, g_free);   /* reload the steps */
@@ -2524,6 +2601,11 @@ jack_update (WpSailfishPlugin *self)
   changed = jacks ^ self->jacks;
   if (!changed)
     return;
+  /* Pulled out while the sound was there (not on Bluetooth or USB). */
+  if (!jacks && !self->sink_bt && g_strcmp0 (self->route, "usbaudio")) {
+    g_ptr_array_set_size (self->paused, 0);   /* nor after a call */
+    pause_players (self, FALSE);
+  }
   self->jacks = jacks;
   wp_info_object (self, "jack: %s", jacks ? jack_types[jacks - 1] : "nothing plugged");
   publish_jack (self);
@@ -2674,7 +2756,7 @@ wp_sailfish_plugin_enable (WpPlugin *plugin, WpTransition *transition)
       G_CALLBACK (on_card_added), self, 0);
   wp_core_install_object_manager (core, self->cards);
 
-  self->paused = g_ptr_array_new_with_free_func (g_free);
+  self->paused = g_ptr_array_new_with_free_func ((GDestroyNotify) player_free);
   self->meta = wp_impl_metadata_new_full (core, "tenrai", NULL);
   g_signal_connect_object (self->meta, "changed", G_CALLBACK (on_meta_changed), self, 0);
   wp_object_activate (WP_OBJECT (self->meta), WP_OBJECT_FEATURES_ALL, NULL,
