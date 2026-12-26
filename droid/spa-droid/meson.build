@@ -5,7 +5,7 @@ project('spa-droid', 'c',
   meson_version : '>=1.1',
   default_options : ['c_std=gnu11', 'warning_level=1'])
 
-# Tenrai: Jolla's droid sources (the submodule) and the AOSP 16 headers sit
+# Tenrai: Jolla's droid sources (the submodule) and the AOSP headers sit
 # next to this directory, in droid/.
 fs = import('fs')
 droid_dir = fs.parent(meson.project_source_root())
@@ -30,11 +30,17 @@ pulse_inc = include_directories()
 hybris_dep = cc.find_library('hybris-common', required : false)
 hw_dep = cc.find_library('hardware', required : false)
 
-android_inc = include_directories(droid_dir / 'android-headers')
+# The phone: its Android version, with that version's headers (the HAL's structs differ).
+# jp2601: Jolla Phone 2026, MediaTek. xqbt52: Sony Xperia 10 III, Qualcomm.
+device = get_option('device')
+android = { 'jp2601' : ['16', 'android-headers'], 'xqbt52' : ['11', 'android-headers-11'] }[device]
+android_inc = include_directories(droid_dir / android[1])
+if device == 'xqbt52'
+  add_project_arguments('-DDROID_QCOM', language : 'c')
+endif
 
-# Android version of the device (JP2601: Android 16)
 add_project_arguments(
-  ['-DANDROID_VERSION_MAJOR=16', '-DANDROID_VERSION_MINOR=0', '-DANDROID_VERSION_PATCH=0',
+  ['-DANDROID_VERSION_MAJOR=' + android[0], '-DANDROID_VERSION_MINOR=0', '-DANDROID_VERSION_PATCH=0',
    '-DHAVE_CONFIG_H', '-Wno-attributes', '-Wno-error=incompatible-pointer-types', '-Wno-int-conversion', '-Wno-unused-parameter'],
   language : 'c')
 
@@ -43,7 +49,7 @@ add_project_arguments(
 cdata = configuration_data()
 cdata.set_quoted('PACKAGE_VERSION', 'tenrai')
 cdata.set_quoted('VERSION', 'tenrai-0.1')
-cdata.set_quoted('DROID_DEVICE_STRING', 'jp2601')
+cdata.set_quoted('DROID_DEVICE_STRING', device)
 foreach e : ['AUDIO_DEVICE_IN_FM_RX', 'AUDIO_DEVICE_IN_FM_RX_A2DP', 'AUDIO_SOURCE_ECHO_REFERENCE', 'AUDIO_SOURCE_FM_TUNER', 'AUDIO_SOURCE_FM_RX', 'AUDIO_SOURCE_FM_RX_A2DP', 'AUDIO_OUTPUT_FLAG_COMPRESS_PASSTHROUGH', 'AUDIO_OUTPUT_FLAG_GAPLESS_OFFLOAD', 'AUDIO_OUTPUT_FLAG_SPATIALIZER', 'AUDIO_OUTPUT_FLAG_ULTRASOUND', 'AUDIO_OUTPUT_FLAG_BIT_PERFECT', 'AUDIO_CHANNEL_IN_VOICE_CALL_MONO', 'AUDIO_CHANNEL_IN_VOICE_UPLINK_MONO', 'AUDIO_CHANNEL_IN_VOICE_DNLINK_MONO', 'AUDIO_FORMAT_PCM_OFFLOAD', 'AUDIO_FORMAT_FLAC', 'AUDIO_FORMAT_OPUS']
   if cc.has_header_symbol('system/audio.h', e, include_directories : android_inc, prefix : '#include <android-config.h>')
     cdata.set('HAVE_ENUM_' + e, 1)

@@ -14,8 +14,8 @@ Requires:   fdk-aac-free >= 2.0.3
 Requires:   systemd
 # The volume steps and levels the glue module reads: /etc/pulse and /var/lib/nemo-pulseaudio-parameters.
 Requires:   droid-config-pulseaudio-settings
-# Only the Jolla Phone 2026: Tenrai needs its AIDL audio HAL (the Xperias have HIDL).
-Requires:   droid-hal-version-jp2601
+# The phones it has a droid plugin for: Jolla Phone 2026, Sony Xperia 10 III.
+Requires:   (droid-hal-version-jp2601 or droid-hal-version-xqbt52)
 # The Sounds row: jolla-settings, and Nemo.DBus to call systemd.
 Requires:   jolla-settings
 Requires:   nemo-qml-plugin-dbus-qt5
@@ -32,9 +32,11 @@ Sounds" puts the same switch in Settings → Sounds.
 
 %install
 R=%{tenrai_root}
-install -Dm755 $R/build/droid/libspa-droid.so %{buildroot}%{_libdir}/spa-0.2/droid/libspa-droid.so
+# A folder for each phone, by its MER_HA_DEVICE (tenrai-pipewire.service).
+install -Dm755 $R/build/droid/libspa-droid.so %{buildroot}%{_libdir}/spa-0.2/tenrai/jp2601/droid/libspa-droid.so
+install -Dm755 $R/build/droid-xqbt52/libspa-droid.so %{buildroot}%{_libdir}/spa-0.2/tenrai/xqbt52/droid/libspa-droid.so
 install -Dm755 $R/build/sailfish/libwireplumber-module-sailfish.so %{buildroot}%{_libdir}/wireplumber-0.5/libwireplumber-module-sailfish.so
-aarch64-linux-gnu-strip --strip-unneeded %{buildroot}%{_libdir}/spa-0.2/droid/*.so %{buildroot}%{_libdir}/wireplumber-0.5/*.so
+aarch64-linux-gnu-strip --strip-unneeded %{buildroot}%{_libdir}/spa-0.2/tenrai/*/droid/*.so %{buildroot}%{_libdir}/wireplumber-0.5/*.so
 install -Dm644 $R/droid/wireplumber/droid.lua %{buildroot}%{_datadir}/wireplumber/scripts/monitors/droid.lua
 install -Dm644 $R/sailfish/policy.lua %{buildroot}%{_datadir}/wireplumber/scripts/tenrai/policy.lua
 cp -r $R/dist/pipewire $R/dist/wireplumber %{buildroot}%{_datadir}/
@@ -86,7 +88,7 @@ for f in /home/*/.config/systemd/user/pulseaudio.service.d/90-tenrai.conf; do
 done
 
 %files
-%{_libdir}/spa-0.2/droid
+%{_libdir}/spa-0.2/tenrai
 %{_libdir}/wireplumber-0.5/libwireplumber-module-sailfish.so
 %{_datadir}/wireplumber/scripts/monitors/droid.lua
 %{_datadir}/wireplumber/scripts/tenrai

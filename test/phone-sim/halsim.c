@@ -8,6 +8,12 @@
  * answers and delays are the JP2601's, as recorded (halrec.sh); what the
  * chip then does with the sound is not here.
  *
+ * With DROID_QCOM it is the Xperia 10 III's: nothing was recorded there. Its
+ * buffers and its rules for a call come from Qualcomm's public source of that
+ * HAL (git.codelinaro.org/clo/la/platform/hardware/qcom/audio, branch
+ * LA.UM.9.12.c25, hal/: 89 % of the text in the phone's own file is in it).
+ * The delays stay the JP2601's.
+ *
  * Every request is one line in $SIM_LOG. Streams run at real speed, and the
  * peak level of an output is logged whenever it moves ("level").
  *
@@ -37,7 +43,15 @@
 
 /* As the JP2601's HAL answers (test/phone-sim/hal-jp2601.log, made by halrec.sh):
  * its buffers, and how long it takes over what is slow. */
-#define FRAMES 1024          /* out, latency 42 ms */
+#ifdef DROID_QCOM
+#define FRAMES 240           /* LOW_LATENCY_OUTPUT_PERIOD_SIZE, two of them */
+#define LATENCY 10
+#define VERSION AUDIO_DEVICE_API_VERSION_3_0
+#else
+#define FRAMES 1024
+#define LATENCY 42
+#define VERSION AUDIO_DEVICE_API_VERSION_2_0
+#endif
 #define IN_FRAMES 960
 #define CALL_MS 190          /* into a phone call */
 #define CALL_END_MS 320
@@ -109,10 +123,20 @@ static audio_channel_mask_t in_mask(const struct audio_stream *s) { return ((con
 static audio_format_t s16(const struct audio_stream *s) { (void) s; return AUDIO_FORMAT_PCM_16_BIT; }
 static int stream_params(struct audio_stream *s, const char *kv) { (void) s; note("stream-param %s", kv); return 0; }
 static char *no_params(const struct audio_stream *s, const char *k) { (void) s; (void) k; return strdup(""); }
-static uint32_t out_latency(const struct audio_stream_out *s) { (void) s; return 42; }
+static uint32_t out_latency(const struct audio_stream_out *s) { (void) s; return LATENCY; }
 
-/* Accepted and without effect, as measured on the JP2601 (droid-pcm.c). */
-static int out_volume(struct audio_stream_out *s, float l, float r) { (void) s; (void) l; (void) r; return 0; }
+/* Accepted and without effect, as measured on the JP2601 (droid-pcm.c). The
+ * Xperia's would work, so a call to it would be a second volume: it is told. */
+static int out_volume(struct audio_stream_out *s, float l, float r)
+{
+	(void) r;
+#ifdef DROID_QCOM
+	note("stream-volume %d %.3f", ((struct out *) s)->id, l);
+#else
+	(void) s; (void) l;
+#endif
+	return 0;
+}
 
 static void set_level(struct out *o, double db)
 {
@@ -163,7 +187,11 @@ static ssize_t in_read(struct audio_stream_in *s, void *buf, size_t bytes)
 	size_t i;
 
 	pthread_mutex_lock(&lock);
+#ifdef DROID_QCOM
+	taken = false;
+#else
 	taken = mode == AUDIO_MODE_IN_CALL || n->epoch != call_epoch;
+#endif
 	pthread_mutex_unlock(&lock);
 	for (i = 0; i < bytes / 2; i++)
 		p[i] = taken ? 0 : (n->phase++ / (48 * n->channels)) & 1 ? MIC_LEVEL : -MIC_LEVEL;
@@ -182,6 +210,68 @@ static int voice_volume(struct audio_hw_device *d, float v)
 	return 0;
 }
 
+#ifdef DROID_QCOM
+/* A phone call's voice. The HAL starts it when three things have come, in any
+ * order: call mode, a route on the primary output (output_drives_call), and the
+ * modem's "vsid=...;call_state=2" (voice_extn.c). Leaving call mode ends it. */
+static const char *const vsids[] = { "297816064", "299651072" };   /* VOICEMMODE1, VOICEMMODE2: a SIM each */
+static struct {
+	int primary;                 /* the primary output's id, 0: none open */
+	audio_devices_t device;      /* where it goes */
+	bool in_call;                /* a route has come in call mode */
+	bool wanted[2], active[2];
+} voice;
+
+/* lock held */
+static void update_calls(void)
+{
+	for (int i = 0; i < 2; i++) {
+		bool on = voice.wanted[i];
+
+		if (on != voice.active[i])
+			note(on ? "voice-start %d %s" : "voice-stop %d", i, device_name(voice.device));
+		voice.active[i] = on;
+	}
+}
+
+static void voice_route(int id, audio_devices_t dev)
+{
+	pthread_mutex_lock(&lock);
+	if (id == voice.primary) {
+		voice.device = dev;
+		if (voice.active[0] || voice.active[1]) {
+			note("voice-route %s", device_name(dev));
+		} else if (mode == AUDIO_MODE_IN_CALL) {
+			voice.in_call = true;
+			update_calls();
+		}
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+static int voice_params(const char *kv)
+{
+	char vsid[16];
+	int state, i, r = -EINVAL;
+
+	if (strncmp(kv, "vsid=", 5))
+		return 0;
+	if (sscanf(kv, "vsid=%15[0-9];call_state=%d", vsid, &state) != 2 || state < 1 || state > 4)
+		return r;
+	pthread_mutex_lock(&lock);
+	for (i = 0; i < 2; i++) {
+		if (strcmp(vsid, vsids[i]))
+			continue;
+		voice.wanted[i] = state != 1;
+		if (voice.active[0] || voice.active[1] || voice.in_call)
+			update_calls();
+		r = 0;
+	}
+	pthread_mutex_unlock(&lock);
+	return r;
+}
+#endif
+
 static int set_mode(struct audio_hw_device *d, audio_mode_t m)
 {
 	audio_mode_t was;
@@ -192,6 +282,12 @@ static int set_mode(struct audio_hw_device *d, audio_mode_t m)
 	if (m == AUDIO_MODE_IN_CALL && mode != m)
 		call_epoch++;
 	mode = m;
+#ifdef DROID_QCOM
+	if (m != AUDIO_MODE_IN_CALL && voice.in_call) {
+		voice.in_call = voice.wanted[0] = voice.wanted[1] = false;
+		update_calls();
+	}
+#endif
 	pthread_mutex_unlock(&lock);
 	if (m != was)
 		busy(m == AUDIO_MODE_IN_CALL ? CALL_MS : was == AUDIO_MODE_IN_CALL ? CALL_END_MS : COMM_MS);
@@ -201,7 +297,16 @@ static int set_mode(struct audio_hw_device *d, audio_mode_t m)
 
 static int mic_mute(struct audio_hw_device *d, bool on) { (void) d; note("mic-mute %d", on); return 0; }
 static int get_mic_mute(const struct audio_hw_device *d, bool *on) { (void) d; *on = false; return 0; }
-static int params(struct audio_hw_device *d, const char *kv) { (void) d; note("param %s", kv); return 0; }
+static int params(struct audio_hw_device *d, const char *kv)
+{
+	(void) d;
+	note("param %s", kv);
+#ifdef DROID_QCOM
+	return voice_params(kv);
+#else
+	return 0;
+#endif
+}
 static char *get_params(const struct audio_hw_device *d, const char *k) { (void) d; (void) k; return strdup(""); }
 
 static audio_devices_t routed[64];   /* where each output goes */
@@ -215,6 +320,17 @@ static int open_out(struct audio_hw_device *d, audio_io_handle_t handle, audio_d
 	(void) d; (void) address;
 	if (!o)
 		return -ENOMEM;
+#ifdef DROID_QCOM
+	if (flags & AUDIO_OUTPUT_FLAG_PRIMARY) {
+		if (voice.primary) {
+			note("primary-twice");
+			free(o);
+			return -EEXIST;
+		}
+		voice.primary = handle;
+		voice.device = dev;
+	}
+#endif
 	o->id = handle;
 	o->rate = c->sample_rate;
 	o->mask = c->channel_mask;
@@ -241,6 +357,10 @@ static int open_out(struct audio_hw_device *d, audio_io_handle_t handle, audio_d
 static void close_out(struct audio_hw_device *d, struct audio_stream_out *s)
 {
 	(void) d;
+#ifdef DROID_QCOM
+	if (((struct out *) s)->id == voice.primary)
+		voice.primary = 0;
+#endif
 	if (((struct out *) s)->pace.next.tv_sec)
 		busy(CLOSE_MS);
 	note("close-out %d", ((struct out *) s)->id);
@@ -299,6 +419,9 @@ static int patch(struct audio_hw_device *d, unsigned ns, const struct audio_port
 			busy(mode == AUDIO_MODE_IN_CALL ? CALL_ROUTE_MS : ROUTE_MS);
 		routed[src->ext.mix.handle % 64] = snk->ext.device.type;
 		note("patch-out %d %s", src->ext.mix.handle, device_name(snk->ext.device.type));
+#ifdef DROID_QCOM
+		voice_route(src->ext.mix.handle, snk->ext.device.type);
+#endif
 	}
 	else
 		note("patch-in %d %s source=%d", snk->ext.mix.handle,
@@ -311,7 +434,7 @@ static int unpatch(struct audio_hw_device *d, audio_patch_handle_t h) { (void) d
 static int device_close(struct hw_device_t *d) { (void) d; note("close"); return 0; }
 
 static struct audio_hw_device device = {
-	.common = { .tag = HARDWARE_DEVICE_TAG, .version = AUDIO_DEVICE_API_VERSION_2_0,
+	.common = { .tag = HARDWARE_DEVICE_TAG, .version = VERSION,
 		.close = device_close },
 	.init_check = ok,
 	.set_voice_volume = voice_volume,

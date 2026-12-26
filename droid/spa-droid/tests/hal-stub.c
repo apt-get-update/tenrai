@@ -137,6 +137,11 @@ static int stub_set_parameters(struct audio_hw_device *dev, const char *kv)
 	return hal_stub.set_parameters_result;
 }
 
+static int stub_set_mic_mute(struct audio_hw_device *dev, bool on)
+{
+	return stub_set_parameters(dev, on ? "mic-mute=1" : "mic-mute=0");
+}
+
 static int stub_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
 {
 	(void) dev;
@@ -161,6 +166,7 @@ pa_droid_hw_module *pa_droid_hw_module_get2(pa_core *core, pa_modargs *ma,
 	if (!hal_stub.module_works)
 		return NULL;
 	the_device.set_parameters = stub_set_parameters;
+	the_device.set_mic_mute = stub_set_mic_mute;
 	the_device.set_mode = stub_set_mode;
 	the_device.set_voice_volume = hal_stub.no_voice_volume ? NULL
 		: stub_set_voice_volume;

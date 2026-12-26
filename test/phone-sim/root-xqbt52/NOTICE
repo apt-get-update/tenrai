@@ -1,0 +1,12 @@
+The files of the second fake phone, the Sony Xperia 10 III (test/phone-sim.sh -p xqbt52).
+
+vendor/etc
+  From the phone (Sailfish OS 5.2.0.22), as they are: the Android Open Source Project's audio
+  policy, Apache License 2.0 where the file says so, and Qualcomm's list of the ports of its
+  HAL (common_primary_audio_policy_configuration.xml, without a licence text of its own).
+
+var/lib/nemo-pulseaudio-parameters, etc/pulse/mainvolume-listening-time-notifier.conf
+  The volume steps and limits of that phone, written out as data.
+
+etc/pulse/xpolicy.conf
+  Written for the test, as the first phone's.

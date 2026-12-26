@@ -94,7 +94,7 @@ if [ "$M" = check ]; then
 
 	echo "spa-json"
 	if have spa-json-dump; then
-		for f in $(git ls-files -co --exclude-standard '*.conf' ':!test/phone-sim/root'); do
+		for f in $(git ls-files -co --exclude-standard '*.conf' ':!test/phone-sim/root*'); do
 			spa-json-dump "$f" >/dev/null 2>"$L/json" ||
 				echo "$f: spa-json: $(head -n 1 "$L/json")" >> "$A"
 		done
@@ -118,6 +118,8 @@ else
 	echo "asan/ubsan tests"
 	(export ASAN_OPTIONS=halt_on_error=0 UBSAN_OPTIONS=print_stacktrace=1
 	 sanitized $B/droid asan/ubsan -Db_sanitize=address,undefined \
+		-Dc_args='-Wno-parentheses -fsanitize-recover=all'
+	 sanitized $B/droid-xqbt52 "asan/ubsan xqbt52" -Ddevice=xqbt52 -Db_sanitize=address,undefined \
 		-Dc_args='-Wno-parentheses -fsanitize-recover=all')
 
 	echo "tsan tests"

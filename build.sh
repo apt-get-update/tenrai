@@ -1,6 +1,7 @@
 #!/bin/sh
 # Cross-builds Tenrai for the phone (aarch64) on the PC:
-#   build/droid/libspa-droid.so                     the droid SPA plugin
+#   build/droid/libspa-droid.so                     the droid SPA plugin, Jolla Phone 2026
+#   build/droid-xqbt52/libspa-droid.so              the same for the Sony Xperia 10 III
 #   build/sailfish/libwireplumber-module-sailfish.so the Sailfish glue
 #   TARGET   Sailfish SDK target with pipewire-devel and wireplumber-devel unpacked in it
 #   LINKROOT sysroot with the phone's glibc and glib for linking
@@ -41,8 +42,9 @@ cpu = 'armv8-a'
 endian = 'little'
 INI
 
-for p in droid:droid/spa-droid sailfish:sailfish; do
+for p in droid:droid/spa-droid droid-xqbt52:droid/spa-droid sailfish:sailfish; do
 	b=build/${p%%:*}
-	[ -d "$b" ] || meson setup "$b" "${p#*:}" --cross-file "$C/cross.ini"
+	case $p in *xqbt52*) o=-Ddevice=xqbt52 ;; *) o= ;; esac
+	[ -d "$b" ] || meson setup "$b" "${p#*:}" --cross-file "$C/cross.ini" $o
 	ninja -C "$b"
 done

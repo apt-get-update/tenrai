@@ -164,9 +164,9 @@ static const char *mix_port_of(uint32_t device)
  * vendor's to choose. As PulseAudio's update_sink_types: FAST but not PRIMARY
  * (the primary sink is not a low-latency one). NULL when the config has no such
  * port, so the node is simply not emitted. First match in XML order wins: the
- * JP2601 has one plain FAST port. (PulseAudio takes the last and gates on
- * DM_OPTION_OUTPUT_FAST; a vendor with several FAST ports, or FAST|MMAP_NOIRQ /
- * FAST|DIRECT before the plain one, would need that refinement.) */
+ * JP2601 has one plain FAST port. The Xperia 10 III has none (its primary is
+ * the fast one): its FAST|RAW port goes past the phone's own tuning, and Jolla
+ * plays an app's call on the primary output there. */
 static dm_config_port *fast_mix_port(struct impl *this)
 {
 	dm_config_port *port;
@@ -178,7 +178,8 @@ static dm_config_port *fast_mix_port(struct impl *this)
 	     port = dm_list_next_data(this->module->mix_ports, &state)) {
 		if (port->role == DM_CONFIG_ROLE_SOURCE &&
 		    (port->flags & AUDIO_OUTPUT_FLAG_FAST) &&
-		    !(port->flags & AUDIO_OUTPUT_FLAG_PRIMARY))
+		    !(port->flags & (AUDIO_OUTPUT_FLAG_PRIMARY | AUDIO_OUTPUT_FLAG_RAW |
+				     AUDIO_OUTPUT_FLAG_DIRECT | AUDIO_OUTPUT_FLAG_MMAP_NOIRQ)))
 			return port;
 	}
 	return NULL;

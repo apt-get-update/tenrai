@@ -29,6 +29,11 @@ TONE = -6.0       # dBFS, what the players send
 SILENT = -100.0
 SRC = "/src"
 BUILD = os.environ["SIM_BUILD"]
+QCOM = os.environ["SIM_PHONE"] == "xqbt52"     # the Xperia 10 III, else the Jolla Phone
+VARIANT = "-xqbt52" if QCOM else ""
+HALSIM = BUILD + "/halsim" + VARIANT + ".so"
+RIL = ("/org/sailfishos/audiosystempassthrough", "org.SailfishOS.AudioSystemPassthrough")
+VSID = ("297816064", "299651072")              # a SIM each, the HAL's VOICEMMODE1 and 2
 ROOT = "/var/lib/nemo-pulseaudio-parameters/algs/mainvolume/"
 FIFO = "/dev/input/event0"
 QEMU = "/usr/bin/qemu-aarch64-static"
@@ -65,6 +70,7 @@ class Phone:
         self.procs, self.tones = {}, []
         self.fifo = self.peer = None
         self.signals = []
+        self.line = False         # the modem has a call
         for d in ("run", "state", "cfg", "data/wireplumber/scripts/monitors",
                   "data/wireplumber/scripts/tenrai", "spa/droid"):
             os.makedirs(self.dir + "/" + d)
@@ -73,7 +79,7 @@ class Phone:
         scripts = self.dir + "/data/wireplumber/scripts/"
         shutil.copy(SRC + "/droid/wireplumber/droid.lua", scripts + "monitors/")
         shutil.copy(SRC + "/sailfish/policy.lua", scripts + "tenrai/")
-        shutil.copy(BUILD + "/droid/libspa-droid.so", self.dir + "/spa/droid/")
+        shutil.copy(BUILD + "/droid" + VARIANT + "/libspa-droid.so", self.dir + "/spa/droid/")
         with open(self.log, "w", encoding="utf-8"):
             pass
         self.env = dict(
@@ -120,14 +126,13 @@ class Phone:
         self.start_wireplumber()
 
     def start_pipewire(self):
-        preload = BUILD + "/halsim.so"
-        self.spawn("pipewire", "pipewire", LD_PRELOAD=preload)
+        self.spawn("pipewire", "pipewire", LD_PRELOAD=HALSIM)
         wait("pipewire", lambda: os.path.exists(self.dir + "/run/pipewire-0"))
         self.spawn("pulse", "pipewire-pulse")
 
     def start_wireplumber(self):
         since = self.mark()
-        self.spawn("wireplumber", "wireplumber", LD_PRELOAD=BUILD + "/halsim.so",
+        self.spawn("wireplumber", "wireplumber", LD_PRELOAD=HALSIM,
                    WIREPLUMBER_DEBUG="2,m-sailfish:5,s-tenrai:4,s-monitors:4," + os.environ["SIM_DEBUG"])
         if not self.ohmd:
             self.expect("ohm device droid|ohm device voicecall -1 1", since)
@@ -181,14 +186,16 @@ class Phone:
 
     def hal(self):
         """The HAL's state, from its log since the last start of PipeWire."""
-        st = {"mode": "normal", "outs": {}, "ins": {}, "params": {}, "voice": None}
+        new = lambda: {"mode": "normal", "outs": {}, "ins": {}, "params": {}, "voice": None,
+                       "line": None, "muted": False}
+        st = new()
         for line in self.lines():
             w = line.split()
             if w[1] != "hal":
                 continue
             what, a = w[2], w[3:]
             if what == "open":
-                st = {"mode": "normal", "outs": {}, "ins": {}, "params": {}, "voice": None}
+                st = new()
             elif what == "open-out":
                 st["outs"][a[0]] = {"port": a[1], "device": a[2], "level": -120.0}
             elif what == "patch-out" and a[0] in st["outs"]:
@@ -203,11 +210,19 @@ class Phone:
                 st["ins"].pop(a[0], None)
             elif what == "mode":
                 st["mode"] = a[0]
+            elif what in ("voice-start", "voice-route"):
+                st["line"] = a[-1]
+            elif what == "voice-stop":
+                st["line"] = None
+            elif what == "mic-mute":
+                st["muted"] = a[0] == "1"
             elif what == "voice-volume":
                 st["voice"] = float(a[0])
             elif what == "param" and "=" in a[0]:
                 k, v = a[0].rstrip(";").split("=", 1)
                 st["params"][k] = v
+                if k == "Set_SpeechCall_UL_Mute":
+                    st["muted"] = v == "1"
         return st
 
     # --- checks ---
@@ -232,7 +247,9 @@ class Phone:
             return st["mode"] == mode and \
                 (not out or any(o["port"] == "primary" and o["device"] == out
                                 for o in st["outs"].values())) and \
-                (not mic or any(i["device"] == mic for i in st["ins"].values()))
+                (not mic or any(i["device"] == mic for i in st["ins"].values())) and \
+                (not QCOM or st["line"] == (out if mode == "call" and out else st["line"]) and
+                 (mode == "call") == bool(st["line"]))
         wait("HAL mode %s, %s, %s" % (mode, out, mic), ok, now=self.hal)
 
     def stays(self, seconds, regex, since=None):
@@ -285,9 +302,26 @@ class Phone:
 
     def cellular(self, state, route=None):
         """The call screen: a call's state, and the output it chose."""
+        if state == "inactive":
+            self.modem(False)
         self.ohm("context", variable="call", value=state)
         if route:
             self.ohm("audio_route", type="sink", device=route)
+        if state == "active":
+            self.modem(True)
+
+    def modem(self, on, sim=0):
+        """Qualcomm's modem side tells the HAL of a call, as Jolla's helper hands it on:
+        to the address tenrai-ril.service gives that helper."""
+        if not QCOM or on == self.line:
+            return
+        self.line = on
+        with open(SRC + "/dist/systemd/tenrai-ril.service", encoding="utf-8") as f:
+            addr = re.search(r"_ADDRESS=(\S+)", f.read()).group(1).replace("%t", self.env["XDG_RUNTIME_DIR"])
+        c = dbus.connection.Connection(addr)
+        c.call_blocking(None, RIL[0], RIL[1], "set_parameters", "s",
+                        ("vsid=%s;call_state=%d" % (VSID[sim], 2 if on else 1),))
+        c.close()
 
     def bluetooth(self, on=True):
         since = self.mark()
@@ -394,9 +428,11 @@ FIRST = 3      # the speaker's step nearest to Jolla's -25 dB, a new phone's lev
 def start(ph):
     """the phone starts: the HAL opened once, ohmd told, the usual nodes there"""
     sinks = ph.pactl("list", "short", "sinks") + ph.pactl("list", "short", "sources")
-    for n in ("droid-sink", "droid-source", "droid-fast-sink", "droid-voip-sink", "droid-call-sink"):
+    for n in ("droid-sink", "droid-source", "droid-voip-sink", "droid-call-sink"):
         if n not in sinks:
             raise Failed("no " + n)
+    if ("droid-fast-sink" in sinks) == QCOM:     # the Xperia's primary output is the fast one
+        raise Failed("a droid-fast-sink on the Xperia, or none on the Jolla Phone")
     ph.expect("ohm register pulseaudio")
     ph.expect("ohm device ihf 1 -1")
     ph.expect("ohm device headset -1 0")
@@ -504,22 +540,44 @@ def call(ph):
     ph.cellular("active", "earpieceforcall")
     ph.routed("call", "earpiece")
     ph.expect("player pause")
-    ph.at_step(4, 6)
-    for n in (2, 5):
+    table = steps("hp", "call")
+    ph.at_step(len(table) - 2, len(table))
+    for n in (2, len(table) - 1):
         ph.step(n)
-        want = 10 ** (steps("hp", "call")[n] / 20)
+        want = 10 ** (table[n] / 20)
         wait("voice volume %.3f" % want, lambda w=want: abs((ph.hal()["voice"] or 9) - w) < 0.002,
              now=lambda: ph.hal()["voice"])
     ph.cellular("active", "ihfforcall")
     ph.routed("call", "speaker")
     ph.ohm("audio_mute", device="voicecall", mute="muted")
-    wait("the mute", lambda: ph.hal()["params"].get("Set_SpeechCall_UL_Mute") == "1")
+    wait("the mute", lambda: ph.hal()["muted"])
     ph.cellular("inactive", "ihf")
     ph.routed("normal", "speaker")
-    wait("the mute gone", lambda: ph.hal()["params"].get("Set_SpeechCall_UL_Mute") == "0")
+    wait("the mute gone", lambda: not ph.hal()["muted"])
     ph.expect("player play")
     ph.at_step(6, len(IHF))
     ph.heard("speaker", IHF[6])
+
+
+def call_modem(ph):
+    """the caller's voice starts with the modem's word, before or after the call screen's, on both SIMs"""
+    for sim in (0, 1):
+        ph.modem(True, sim)
+        ph.stays(1, "voice-start")
+        ph.ohm("context", variable="call", value="active")
+        ph.ohm("audio_route", type="sink", device="earpieceforcall")
+        ph.routed("call", "earpiece")
+        ph.modem(False, sim)
+        ph.cellular("inactive", "ihf")
+        ph.routed("normal")
+    ph.ohm("context", variable="call", value="active")
+    ph.ohm("audio_route", type="sink", device="ihfforcall")
+    wait("call mode", lambda: ph.hal()["mode"] == "call")
+    ph.stays(1, "voice-start")
+    ph.modem(True)
+    ph.routed("call", "speaker")
+    ph.cellular("active", "bthfpforcall")
+    ph.routed("call", "sco")
 
 
 def player(ph, method):
@@ -992,6 +1050,8 @@ def main():
         sys.modules["sim"] = sys.modules[__name__]
         sys.path.insert(0, "/app")
         cases = importlib.import_module("cases").CASES
+    elif QCOM:                               # nothing was recorded on it
+        cases = [c for c in CASES if c is not hal_recorded] + [call_modem]
     if "-l" in args:
         for c in cases:
             print("%-20s %s" % (c.__name__, c.__doc__))

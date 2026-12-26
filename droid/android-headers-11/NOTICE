@@ -1,0 +1,7 @@
+The headers of the Android 11 audio HAL that the droid plugin is built with for the
+Sony Xperia 10 III, as they are, from the branch android11-release of
+  https://android.googlesource.com/platform/hardware/libhardware  (hardware/)
+  https://android.googlesource.com/platform/system/media          (system/)
+  https://android.googlesource.com/platform/system/core           (cutils/, log/, the rest of system/)
+Copyright (C) The Android Open Source Project, Apache License 2.0: see each file.
+android-config.h and android-version.h are ours.

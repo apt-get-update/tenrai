@@ -1,0 +1,17 @@
+# Tenrai: on a Qualcomm phone, the modem's word to the audio HAL that a call is on. Without
+# it the HAL starts no call. Jolla's helper gets it from the modem's side and hands it on over
+# PulseAudio's D-Bus socket, which the Sailfish module serves; module-droid-hidl ran it before.
+[Unit]
+Description=The modem's calls for the audio HAL (Tenrai)
+# The helper connects once: a new one for each new WirePlumber.
+PartOf=tenrai-wireplumber.service
+After=tenrai-wireplumber.service
+ConditionPathExists=/usr/libexec/audiosystem-passthrough/audiosystem-passthrough
+
+[Service]
+Environment=AUDIOSYSTEM_PASSTHROUGH_TYPE=qti
+Environment=AUDIOSYSTEM_PASSTHROUGH_ADDRESS=unix:path=%t/pulse/dbus-socket
+# As module-droid-hidl: only where the vendor has the interface (not on the Jolla Phone).
+ExecStart=/bin/sh -c 'grep -q IQcRilAudio /vendor/etc/vintf/manifest.xml || exit 0; exec /usr/libexec/audiosystem-passthrough/audiosystem-passthrough --module'
+Restart=on-failure
+RestartSec=3

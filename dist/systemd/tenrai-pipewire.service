@@ -16,9 +16,12 @@ StartLimitBurst=5
 EnvironmentFile=-/etc/sysconfig/pulseaudio
 Environment=LD_BIND_NOW=1
 # The AIDL HAL serves one client: a fresh one, as pulseaudio.service does.
-ExecStartPre=/usr/bin/setprop ctl.stop vendor.audio-hal-aidl
-ExecStartPre=/usr/bin/setprop ctl.start vendor.audio-hal-aidl
+# Not there on the Xperia: "-".
+ExecStartPre=-/usr/bin/setprop ctl.stop vendor.audio-hal-aidl
+ExecStartPre=-/usr/bin/setprop ctl.start vendor.audio-hal-aidl
 ExecStartPre=/bin/sleep 1
-ExecStart=/usr/bin/pipewire
+# One package, a droid plugin for each phone: this one's (MER_HA_DEVICE, jp2601 or xqbt52).
+EnvironmentFile=/etc/hw-release
+ExecStart=/usr/bin/env SPA_PLUGIN_DIR=/usr/lib64/spa-0.2/tenrai/${MER_HA_DEVICE}:/usr/lib64/spa-0.2 /usr/bin/pipewire
 Restart=always
 RestartSec=3

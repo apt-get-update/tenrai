@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 misc-de
 # SPDX-License-Identifier: MIT
+option('device', type : 'combo', choices : ['jp2601', 'xqbt52'], value : 'jp2601',
+  description : 'The phone, as in its /etc/hw-release: the HAL is built for its Android version')
 option('droid_src', type : 'string', value : '',
   description : 'Path to the pulseaudio-modules-droid source tree ' +
                 '(the directory containing src/common). Empty means ' +

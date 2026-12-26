@@ -250,6 +250,8 @@ static int apply_voice_volume(struct impl *this, const char *value);
 static int apply_bt_wbs(struct impl *this, const char *value);
 static int apply_uplink_mute(struct impl *this, const char *value);
 static void clear_uplink_mute(struct impl *this);
+static void apply_hal_parameters(struct impl *this, const char *kv);
+static void repeat_modem_calls(pa_droid_hw_module *hw);
 /* Bluetooth is commented out of this device's audio_policy XML, so the port
  * for it does not exist in the parsed configuration and has to be built.
  * That lookup lives further down, next to the route handling. */
@@ -2280,6 +2282,8 @@ static int impl_node_set_param(void *object, uint32_t id, uint32_t flags,
 				apply_bt_wbs(this, val);
 			else if (spa_streq(key, "droid.uplink-mute"))
 				apply_uplink_mute(this, val);
+			else if (spa_streq(key, "droid.hal-parameters"))
+				apply_hal_parameters(this, val);
 		}
 		spa_pod_parser_pop(&prs, &f);
 	}
@@ -2785,8 +2789,21 @@ static int apply_bt_wbs(struct impl *this, const char *value)
  * SetUplinkSourceMute, which mutes the microphone source and leaves what
  * incall_music_uplink (droid-call-sink) mixes in on the line.
  *
+ * Qualcomm's HAL (the Xperia) does not know that parameter and says nothing;
+ * Android's own set_mic_mute is what mutes a call there (voice_set_mic_mute).
+ *
  * Any node can carry it; the HAL module is shared. The answer goes back as
  * the node property droid.uplink-mute, and the end of the call clears it. */
+static int hal_uplink_mute(pa_droid_hw_module *hw, bool on)
+{
+#ifdef DROID_QCOM
+	return hw->device->set_mic_mute ? hw->device->set_mic_mute(hw->device, on) : -ENOSYS;
+#else
+	return pa_droid_set_parameters(hw, on ?
+			"Set_SpeechCall_UL_Mute=1" : "Set_SpeechCall_UL_Mute=0");
+#endif
+}
+
 static int apply_uplink_mute(struct impl *this, const char *value)
 {
 	pa_droid_hw_module *hw = this->hw ? this->hw : hw_module_keepalive;
@@ -2801,8 +2818,7 @@ static int apply_uplink_mute(struct impl *this, const char *value)
 		return -EINVAL;
 	}
 
-	if (hw == NULL || pa_droid_set_parameters(hw, on ?
-			"Set_SpeechCall_UL_Mute=1" : "Set_SpeechCall_UL_Mute=0") < 0) {
+	if (hw == NULL || hal_uplink_mute(hw, on) < 0) {
 		spa_log_warn(this->log, NAME " the HAL did not take the uplink mute (%s)",
 				on ? "on" : "off");
 		snprintf(this->uplink_mute_state, sizeof(this->uplink_mute_state), "failed");
@@ -2817,13 +2833,57 @@ static int apply_uplink_mute(struct impl *this, const char *value)
 	return 0;
 }
 
+/* The modem's calls that are on, as it told them, one for each SIM (its vsid). */
+static char modem_calls[2][64];
+
+static void keep_modem_call(const char *kv)
+{
+	size_t i, vsid = strcspn(kv, ";") + 1;
+	bool on = strstr(kv, "call_state=1") == NULL;       /* CALL_INACTIVE */
+
+	if (!spa_strstartswith(kv, "vsid=") || strlen(kv) >= sizeof(modem_calls[0]))
+		return;
+	for (i = 0; i < SPA_N_ELEMENTS(modem_calls); i++)
+		if (strncmp(modem_calls[i], kv, vsid) == 0)
+			modem_calls[i][0] = '\0';
+	for (i = 0; on && i < SPA_N_ELEMENTS(modem_calls); i++)
+		if (modem_calls[i][0] == '\0') {
+			strcpy(modem_calls[i], kv);
+			break;
+		}
+}
+
+/* The HAL forgets its calls when it leaves call mode, and a WirePlumber that
+ * crashed in a call starts it from normal mode: tell it of them again. */
+static void repeat_modem_calls(pa_droid_hw_module *hw)
+{
+	size_t i;
+
+	for (i = 0; i < SPA_N_ELEMENTS(modem_calls); i++)
+		if (modem_calls[i][0])
+			pa_droid_set_parameters(hw, modem_calls[i]);
+}
+
+/* What the modem's side tells the HAL (module-sailfish, ril_method_call): on
+ * Qualcomm "vsid=...;call_state=2", without which the HAL starts no call. */
+static void apply_hal_parameters(struct impl *this, const char *kv)
+{
+	pa_droid_hw_module *hw = this->hw ? this->hw : hw_module_keepalive;
+
+	keep_modem_call(kv);
+	if (hw == NULL || pa_droid_set_parameters(hw, kv) < 0)
+		spa_log_warn(this->log, NAME " the HAL did not take \"%s\"", kv);
+	else
+		spa_log_info(this->log, NAME " \"%s\" sent to the HAL", kv);
+}
+
 static void clear_uplink_mute(struct impl *this)
 {
 	pa_droid_hw_module *hw = this->hw ? this->hw : hw_module_keepalive;
 
 	if (!uplink_muted || hw == NULL)
 		return;
-	if (pa_droid_set_parameters(hw, "Set_SpeechCall_UL_Mute=0") < 0) {
+	if (hal_uplink_mute(hw, false) < 0) {
 		spa_log_warn(this->log, NAME " call over, but the HAL did not take "
 				"the uplink mute back");
 		return;
@@ -3019,6 +3079,8 @@ static int apply_mode(struct impl *this, const char *mode)
 		return -EIO;
 	}
 	this->in_call = m == AUDIO_MODE_IN_CALL;
+	if (this->in_call)
+		repeat_modem_calls(hw);
 	send_voice_volume(this);
 
 	/* On MediaTek "realcall" unlocks the real voice path in the DSP - and

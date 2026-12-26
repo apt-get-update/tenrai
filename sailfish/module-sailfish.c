@@ -133,6 +133,13 @@ static const gchar sr_xml[] =
   " <signal name='MuteUpdated'><arg type='b'/></signal>"
   "</interface></node>";
 
+/* What Jolla's module-droid-hidl serves. */
+static const gchar ril_xml[] =
+  "<node><interface name='org.SailfishOS.AudioSystemPassthrough'>"
+  "<method name='set_parameters'><arg type='s' direction='in'/></method>"
+  "<method name='get_parameters'><arg type='s' direction='in'/><arg type='s' direction='out'/></method>"
+  "</interface></node>";
+
 static const gchar lookup_xml[] =
   "<node><interface name='org.PulseAudio.ServerLookup1'>"
   " <property name='Address' type='s' access='read'/>"
@@ -166,7 +173,7 @@ struct _WpSailfishPlugin
   WpPlugin *mixer;
   WpPlugin *defaults;
   WpObjectManager *nodes;
-  GDBusNodeInfo *mv_info, *lookup_info, *sr_info;
+  GDBusNodeInfo *mv_info, *lookup_info, *sr_info, *ril_info;
   GPtrArray *entries;       /* struct entry, the index is its object path's number */
   GDBusServer *server;
   GDBusConnection *system;
@@ -1144,6 +1151,36 @@ static const GDBusSubtreeVTable sr_subtree = {
   sr_enumerate, sr_introspect, sr_dispatch, { 0 }
 };
 
+/* --- the modem's word to the HAL ---
+ *
+ * On a Qualcomm phone the HAL starts a call only once the modem's side says so
+ * ("vsid=297816064;call_state=2"). It says it to Jolla's helper, which PulseAudio's
+ * module-droid-hidl runs and tenrai-ril.service runs here; the helper hands it on over
+ * the peer socket, and this sends it to the droid plugin. */
+
+#define RIL_PATH "/org/sailfishos/audiosystempassthrough"
+
+static void
+ril_method_call (GDBusConnection *c, const gchar *sender, const gchar *path,
+    const gchar *iface, const gchar *method, GVariant *args,
+    GDBusMethodInvocation *inv, gpointer data)
+{
+  WpSailfishPlugin *self = data;
+  const gchar *kv = NULL;
+
+  if (g_str_equal (method, "get_parameters")) {
+    /* The HAL runs in another process; no one is known to ask. */
+    g_dbus_method_invocation_return_value (inv, g_variant_new ("(s)", ""));
+    return;
+  }
+  g_variant_get (args, "(&s)", &kv);
+  wp_info_object (self, "from the modem: %s", kv);
+  send_droid_param (self, "droid.hal-parameters", kv);
+  g_dbus_method_invocation_return_value (inv, NULL);
+}
+
+static const GDBusInterfaceVTable ril_vtable = { ril_method_call, NULL, NULL, { 0 } };
+
 /* --- the peer socket --- */
 
 /* ListenForSignal comes without an interface, which GDBus' object dispatch
@@ -1243,6 +1280,10 @@ on_new_connection (GDBusServer *server, GDBusConnection *conn, WpSailfishPlugin 
   if (!g_dbus_connection_register_subtree (conn, SR_PATH, &sr_subtree,
           G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, self, NULL, &error))
     wp_warning_object (self, "StreamRestore1 not registered: %s", error->message);
+  g_clear_error (&error);
+  if (!g_dbus_connection_register_object (conn, RIL_PATH, self->ril_info->interfaces[0],
+          &ril_vtable, self, NULL, &error))
+    wp_warning_object (self, "AudioSystemPassthrough not registered: %s", error->message);
   g_signal_connect_object (conn, "closed", G_CALLBACK (on_peer_closed), self, 0);
   self->peers = g_list_prepend (self->peers, p);
   wp_debug_object (self, "new peer");
@@ -2699,6 +2740,7 @@ wp_sailfish_plugin_enable (WpPlugin *plugin, WpTransition *transition)
   self->mv_info = g_dbus_node_info_new_for_xml (mv_xml, NULL);
   self->lookup_info = g_dbus_node_info_new_for_xml (lookup_xml, NULL);
   self->sr_info = g_dbus_node_info_new_for_xml (sr_xml, NULL);
+  self->ril_info = g_dbus_node_info_new_for_xml (ril_xml, NULL);
   load_safe_modes (self);
   self->state = wp_state_new (NAME);
   self->saved = wp_state_load (self->state);
@@ -2830,6 +2872,7 @@ wp_sailfish_plugin_disable (WpPlugin *plugin)
   g_clear_pointer (&self->mv_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->lookup_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->sr_info, g_dbus_node_info_unref);
+  g_clear_pointer (&self->ril_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->entries, g_ptr_array_unref);
   g_clear_object (&self->nodes);
   if (self->mixer)

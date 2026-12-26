@@ -3,12 +3,14 @@
 Description=WirePlumber (Tenrai)
 # Wants, not BindsTo: when pipewire crashes, wireplumber must restart by itself
 # (Restart=always) and pull pipewire up again, not be stopped and left down.
-Wants=tenrai-pipewire.service
+Wants=tenrai-pipewire.service tenrai-ril.service
 After=tenrai-pipewire.service
 # Restarted with pulseaudio.service, as tenrai-pipewire.service.
 PartOf=pulseaudio.service
 
 [Service]
-ExecStart=/usr/bin/wireplumber
+# The droid plugin of this phone, as in tenrai-pipewire.service.
+EnvironmentFile=/etc/hw-release
+ExecStart=/usr/bin/env SPA_PLUGIN_DIR=/usr/lib64/spa-0.2/tenrai/${MER_HA_DEVICE}:/usr/lib64/spa-0.2 /usr/bin/wireplumber
 Restart=always
 RestartSec=1

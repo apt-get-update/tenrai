@@ -2500,6 +2500,47 @@ static void test_reopen_when_things_fail(void)
 /* VoiceBox answers calls; the phone's microphone must stay off the line.
  * The modem refuses its own mute on this MediaTek (RIL error 38), the HAL's
  * Set_SpeechCall_UL_Mute is the way left. */
+#ifdef DROID_QCOM
+#define MUTE "mic-mute"          /* hal-stub.c: set_mic_mute */
+#else
+#define MUTE "Set_SpeechCall_UL_Mute"
+#endif
+
+static void test_hal_parameters(void)
+{
+	struct impl *this;
+
+	section("the modem's word to the HAL");
+	reset_all();
+	this = make_node(false, playback_info());
+	if (!check("the node is there", this != NULL))
+		return;
+	negotiate(this, 48000, 2);
+	send_props(this, "droid.hal-parameters", "vsid=297816064;call_state=2");
+	check_str("goes to the HAL as it came", "vsid=297816064;call_state=2",
+			hal_stub.last_parameters);
+	send_props(this, "droid.hal-parameters", "vsid=299651072;call_state=2");
+	apply_mode(this, "call");
+	apply_mode(this, "normal");
+	hal_stub.all_parameters[0] = '\0';
+	apply_mode(this, "call");
+	check("the calls are told again when the HAL is back in call mode",
+			strstr(hal_stub.all_parameters, "vsid=297816064;call_state=2") &&
+			strstr(hal_stub.all_parameters, "vsid=299651072;call_state=2"));
+	send_props(this, "droid.hal-parameters", "vsid=297816064;call_state=1");
+	send_props(this, "droid.hal-parameters", "vsid=299651072;call_state=1");
+	hal_stub.all_parameters[0] = '\0';
+	apply_mode(this, "normal");
+	apply_mode(this, "call");
+	check("a call that is over is not", strstr(hal_stub.all_parameters, "vsid") == NULL);
+	apply_mode(this, "normal");
+	hal_stub.set_parameters_result = -EINVAL;
+	send_props(this, "droid.hal-parameters", "vsid=1");
+	check("a refusal is warned about", logbook.warns >= 1);
+	hal_stub.set_parameters_result = 0;
+	free_node(this);
+}
+
 static void test_uplink_mute(void)
 {
 	struct impl *this;
@@ -2514,20 +2555,20 @@ static void test_uplink_mute(void)
 	apply_mode(this, "call");
 	send_props(this, "droid.uplink-mute", "on");
 	check_str("arrives as a node prop and goes to the HAL",
-			"Set_SpeechCall_UL_Mute=1", hal_stub.last_parameters);
+			MUTE "=1", hal_stub.last_parameters);
 	check_str("and is read back as a node property", "on", this->uplink_mute_state);
 	send_props(this, "droid.uplink-mute", "maybe");
-	check_str("nonsense sends nothing", "Set_SpeechCall_UL_Mute=1",
+	check_str("nonsense sends nothing", MUTE "=1",
 			hal_stub.last_parameters);
 	hal_stub.all_parameters[0] = '\0';
 	apply_mode(this, "normal");
 	check("the end of the call takes it back - the next call is the user's",
-			strstr(hal_stub.all_parameters, "Set_SpeechCall_UL_Mute=0") != NULL);
+			strstr(hal_stub.all_parameters, MUTE "=0") != NULL);
 	hal_stub.all_parameters[0] = '\0';
 	apply_mode(this, "call");
 	apply_mode(this, "normal");
 	check("a call nobody muted is left alone",
-			strstr(hal_stub.all_parameters, "Set_SpeechCall_UL_Mute") == NULL);
+			strstr(hal_stub.all_parameters, MUTE) == NULL);
 	free_node(this);
 
 	reset_all();
@@ -3924,6 +3965,7 @@ int main(void)
 	test_teardown();
 	test_mono();
 	test_keepalive();
+	test_hal_parameters();
 	test_uplink_mute();
 	test_no_memory();
 	test_odd_buffer_sizes();
