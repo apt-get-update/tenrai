@@ -1,13 +1,13 @@
 # Packs what build.sh cross-built: see package.sh.
 Name:       tenrai
 Summary:    PipeWire on Sailfish OS: the droid plugin, the Sailfish module, the switch
-Version:    0.3.2
+Version:    0.4.0
 Release:    1
 License:    MIT and LGPLv2+
 URL:        https://git.neptune.one/dragon/tenrai
 AutoReqProv: no
 Requires:   pipewire >= 1.6.12-3
-Requires:   wireplumber >= 0.5.19
+Requires:   wireplumber >= 0.5.19-2
 # PipeWire's AAC codec for Bluetooth (in no Sailfish repo). Named here so Harpoon takes the
 # release's fdk-aac-free RPM too: it installs only what the app's package names.
 Requires:   fdk-aac-free >= 2.0.3
