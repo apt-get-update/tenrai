@@ -1004,6 +1004,7 @@ def round_of(lines):
     in order; the microphones that did; how the HAL's streams are; when a call's voice ran (Qualcomm)."""
     outs, mics, streams, voice = [], set(), set(), [False]
     mode, out, mic, since = "normal", None, None, 0.0
+    where = {}                               # the open outputs, the last routed one last
 
     def held(now):
         if now - since > 1.5:
@@ -1024,12 +1025,11 @@ def round_of(lines):
         new = (mode, out, mic)
         if what == "mode":
             new = (a[0], out, mic)
-        elif what == "open-out":
-            new = (mode, a[2], mic)
-        elif what == "patch-out":
-            new = (mode, a[1], mic)
-        elif what == "close-out":
-            new = (mode, None, mic)
+        elif what in ("open-out", "patch-out", "close-out"):
+            where.pop(a[0], None)
+            if what != "close-out":
+                where[a[0]] = a[2 if what == "open-out" else 1]
+            new = (mode, next(reversed(where.values()), None), mic)
         elif what in ("open-in", "patch-in"):
             new = (mode, out, (a[1], a[2]))
         elif what == "close-in":
@@ -1067,6 +1067,13 @@ def hal_recorded(ph):
         mic("app-mic", "phone", 5)
         t.stop()
         time.sleep(4)                        # as the round: the policy holds a call 2 s
+    if any("step app-call-fast" in s for s in real):
+        t = ph.play("app", "media.role=phone", sink="droid-fast-sink")
+        time.sleep(9)
+        ph.pactl("set-sink-port", "droid-sink", "output-speaker")
+        time.sleep(4)
+        t.stop()
+        time.sleep(4)
     say("call.route", "earpieceforcall")
     say("call", "cellular")
     time.sleep(4)

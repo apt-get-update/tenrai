@@ -1,101 +1,189 @@
-443940.779 hal open = 0 21ms version=0x200
-443940.939 hal mode normal = 0 0ms
-607490.700 step music
-443944.190 hal param BT_SCO=off = 0 2ms
-443944.199 hal open-out 1 primary speaker = 0 7ms rate=48000 mask=0x3 buffer=4096 latency=42
-443944.201 hal patch-out 1 speaker = 0 1ms
-443944.205 hal patch-out 1 speaker = 0 2ms
-607495.810 step microphone
-443949.131 hal param BT_SCO=off = 0 0ms
-443949.135 hal open-in 2 mic source=1 = 0 3ms rate=48000 mask=0xc buffer=3840
-443949.135 hal standby 2 = 0 0ms
-443949.137 hal patch-in 2 mic source=1 = 0 0ms
-443949.137 hal standby 2 = 0 0ms
-443949.139 hal close-in 2 1ms
-443949.145 hal open-in 3 mic source=1 = 0 5ms rate=48000 mask=0xc buffer=3840
-443949.145 hal standby 3 = 0 0ms
-443949.146 hal patch-in 3 mic source=1 = 0 1ms
-607499.830 step headphones
-443953.266 hal patch-out 1 headphone = 0 117ms
-443956.198 hal patch-out 1 speaker = 0 1ms
-443957.119 hal read 3 frames 377280 in 7971 ms sound
-443957.161 hal standby 3 = 0 42ms
-443957.163 hal close-in 3 1ms
-607505.920 step app-call
-443959.274 hal param BT_SCO=off = 0 0ms
-443959.281 hal open-in 4 mic source=1 = 0 6ms rate=48000 mask=0xc buffer=3840
-443959.281 hal standby 4 = 0 0ms
-443959.281 hal patch-in 4 mic source=1 = 0 0ms
-443959.283 hal standby 4 = 0 0ms
-443959.284 hal close-in 4 0ms
-443959.292 hal open-in 5 mic source=1 = 0 8ms rate=48000 mask=0xc buffer=3840
-443959.293 hal standby 5 = 0 0ms
-443959.294 hal patch-in 5 mic source=1 = 0 1ms
-443959.328 hal mode communication = 0 14ms
-443959.348 hal patch-out 1 speaker = 0 19ms
-443959.428 hal read 5 frames 960 in 133 ms sound
-443959.468 hal standby 5 = 0 39ms
-443959.470 hal close-in 5 1ms
-443959.483 hal open-in 6 mic source=7 = 0 12ms rate=48000 mask=0xc buffer=3840
-443959.483 hal standby 6 = 0 0ms
-443959.485 hal patch-in 6 mic source=7 = 0 1ms
-443959.615 hal patch-out 1 earpiece = 0 127ms
-443966.265 hal mode normal = 0 21ms
-443966.279 hal patch-out 1 earpiece = 0 12ms
-443966.297 hal read 6 frames 327360 in 6810 ms sound
-443966.357 hal standby 6 = 0 59ms
-443966.360 hal close-in 6 3ms
-443966.372 hal open-in 7 mic source=1 = 0 11ms rate=48000 mask=0xc buffer=3840
-443966.372 hal standby 7 = 0 0ms
-443966.374 hal patch-in 7 mic source=1 = 0 1ms
-443966.493 hal patch-out 1 speaker = 0 117ms
-607514.950 step phone-call
-443968.315 hal patch-out 1 speaker = 0 22ms
-443968.505 hal mode call = 0 189ms
-443968.586 hal patch-out 1 earpiece = 0 78ms
-443968.590 hal voice-volume 0.804 = 0
-443968.874 hal patch-out 1 speaker = 0 281ms
-443969.105 hal patch-out 1 earpiece = 0 229ms
-443969.273 hal read 7 frames 129600 in 2898 ms sound
-443969.275 hal standby 7 = 0 1ms
-443969.279 hal close-in 7 3ms
-607520.010 step phone-call-speaker
-443973.330 hal voice-volume 0.804 = 0
-443973.594 hal patch-out 1 speaker = 0 260ms
-607524.050 step phone-call-bluetooth
-443977.362 hal voice-volume 0.866 = 0
-443978.220 hal wrote 1 frames 1589248 in 33969 ms
-443978.269 hal close-out 1 48ms
-443978.273 hal param BT_SCO=on = 0 2ms
-443978.466 hal open-out 8 primary sco = 0 189ms rate=48000 mask=0x3 buffer=4096 latency=42
-443978.471 hal param BT_SCO=on = 0 1ms
-443978.474 hal patch-out 8 sco = 0 2ms
-443978.479 hal patch-out 8 sco = 0 3ms
-607528.100 step phone-call-over
-443981.399 hal voice-volume 0.866 = 0
-443981.409 hal voice-volume 0.804 = 0
-443981.729 hal mode normal = 0 318ms
-443981.758 hal patch-out 8 sco = 0 27ms
-443981.864 hal wrote 8 frames 155648 in 3339 ms
-443981.871 hal close-out 8 6ms
-443981.875 hal param BT_SCO=off = 0 2ms
-443981.889 hal open-out 9 primary speaker = 0 10ms rate=48000 mask=0x3 buffer=4096 latency=42
-443981.893 hal param BT_SCO=off = 0 1ms
-443981.895 hal patch-out 9 speaker = 0 1ms
-443981.898 hal patch-out 9 speaker = 0 1ms
-607532.140 step microphone-again
-443985.463 hal param BT_SCO=off = 0 0ms
-443985.468 hal open-in 10 mic source=1 = 0 4ms rate=48000 mask=0xc buffer=3840
-443985.468 hal standby 10 = 0 0ms
-443985.470 hal patch-in 10 mic source=1 = 0 1ms
-443985.471 hal standby 10 = 0 0ms
-443985.472 hal close-in 10 1ms
-443985.479 hal open-in 11 mic source=1 = 0 6ms rate=48000 mask=0xc buffer=3840
-443985.479 hal standby 11 = 0 0ms
-443985.480 hal patch-in 11 mic source=1 = 0 1ms
-607536.160 step quiet
-443993.848 hal read 11 frames 396480 in 8367 ms sound
-443993.864 hal standby 11 = 0 15ms
-443993.865 hal close-in 11 1ms
-443994.496 hal wrote 9 frames 604160 in 12552 ms
-443994.571 hal close-out 9 75ms
+449480.313 hal open = 0 16ms version=0x200
+449480.489 hal mode normal = 0 1ms
+630670.310 pcm 
+630671.330 step music
+449483.762 hal param BT_SCO=off = 0 1ms
+449483.767 hal open-out 1 primary speaker = 0 4ms rate=48000 mask=0x3 buffer=4096 latency=42
+449483.770 hal patch-out 1 speaker = 0 1ms
+449483.772 hal patch-out 1 speaker = 0 1ms
+630675.350 pcm 
+630676.370 step microphone
+449488.754 hal param BT_SCO=off = 0 1ms
+449488.762 hal open-in 2 mic source=1 = 0 7ms rate=48000 mask=0xc buffer=3840
+449488.763 hal standby 2 = 0 0ms
+449488.764 hal patch-in 2 mic source=1 = 0 1ms
+449488.765 hal standby 2 = 0 0ms
+449488.767 hal close-in 2 1ms
+449488.777 hal open-in 3 mic source=1 = 0 9ms rate=48000 mask=0xc buffer=3840
+449488.777 hal standby 3 = 0 0ms
+449488.778 hal patch-in 3 mic source=1 = 0 1ms
+630679.390 pcm 
+630680.400 step headphones
+449492.883 hal patch-out 1 headphone = 0 102ms
+449495.818 hal patch-out 1 speaker = 0 3ms
+449496.762 hal read 3 frames 377280 in 7983 ms sound
+449496.803 hal standby 3 = 0 40ms
+449496.806 hal close-in 3 3ms
+630685.470 pcm 
+630686.490 step app-call
+449498.909 hal param BT_SCO=off = 0 0ms
+449498.917 hal open-in 4 mic source=1 = 0 7ms rate=48000 mask=0xc buffer=3840
+449498.917 hal standby 4 = 0 0ms
+449498.918 hal patch-in 4 mic source=1 = 0 0ms
+449498.918 hal standby 4 = 0 0ms
+449498.920 hal close-in 4 1ms
+449498.927 hal open-in 5 mic source=1 = 0 7ms rate=48000 mask=0xc buffer=3840
+449498.927 hal standby 5 = 0 0ms
+449498.929 hal patch-in 5 mic source=1 = 0 2ms
+449498.961 hal mode communication = 0 10ms
+449498.982 hal patch-out 1 speaker = 0 20ms
+449499.052 hal read 5 frames 960 in 121 ms sound
+449499.093 hal standby 5 = 0 41ms
+449499.096 hal close-in 5 2ms
+449499.111 hal open-in 6 mic source=7 = 0 14ms rate=48000 mask=0xc buffer=3840
+449499.111 hal standby 6 = 0 0ms
+449499.112 hal patch-in 6 mic source=7 = 0 1ms
+449499.225 hal patch-out 1 earpiece = 0 111ms
+449505.906 hal mode normal = 0 21ms
+449505.920 hal patch-out 1 earpiece = 0 12ms
+449505.927 hal read 6 frames 324480 in 6813 ms sound
+449505.981 hal standby 6 = 0 53ms
+449505.983 hal close-in 6 1ms
+449505.995 hal open-in 7 mic source=1 = 0 11ms rate=48000 mask=0xc buffer=3840
+449505.996 hal standby 7 = 0 0ms
+449505.998 hal patch-in 7 mic source=1 = 0 1ms
+449506.135 hal patch-out 1 speaker = 0 133ms
+630694.510 pcm 
+630695.540 step app-call-first
+449507.952 hal mode communication = 0 10ms
+449507.973 hal patch-out 1 speaker = 0 19ms
+449507.989 hal read 7 frames 89280 in 1990 ms sound
+449508.023 hal standby 7 = 0 33ms
+449508.026 hal close-in 7 2ms
+449508.037 hal open-in 8 mic source=7 = 0 10ms rate=48000 mask=0xc buffer=3840
+449508.037 hal standby 8 = 0 0ms
+449508.039 hal patch-in 8 mic source=7 = 0 1ms
+449508.181 hal patch-out 1 earpiece = 0 140ms
+449508.899 hal read 8 frames 39360 in 859 ms sound
+449508.952 hal standby 8 = 0 52ms
+449508.954 hal close-in 8 2ms
+630698.550 pcm 
+630699.570 step app-call-microphone
+449511.952 hal param BT_SCO=off = 0 1ms
+449511.962 hal open-in 9 mic source=7 = 0 9ms rate=48000 mask=0xc buffer=3840
+449511.962 hal standby 9 = 0 0ms
+449511.963 hal patch-in 9 mic source=7 = 0 1ms
+449511.965 hal standby 9 = 0 0ms
+449511.966 hal close-in 9 1ms
+449511.971 hal open-in 10 mic source=7 = 0 4ms rate=48000 mask=0xc buffer=3840
+449511.971 hal standby 10 = 0 0ms
+449511.972 hal patch-in 10 mic source=7 = 0 1ms
+449517.142 hal mode normal = 0 7ms
+449517.159 hal patch-out 1 earpiece = 0 14ms
+449517.182 hal read 10 frames 248640 in 5209 ms sound
+449517.230 hal standby 10 = 0 48ms
+449517.233 hal close-in 10 2ms
+449517.247 hal open-in 11 mic source=1 = 0 13ms rate=48000 mask=0xc buffer=3840
+449517.247 hal standby 11 = 0 0ms
+449517.249 hal patch-in 11 mic source=1 = 0 1ms
+449517.391 hal patch-out 1 speaker = 0 139ms
+630705.800 pcm 
+630706.830 step app-call-fast
+449519.228 hal param BT_SCO=off = 0 0ms
+449519.233 hal open-out 12 fast speaker = 0 4ms rate=48000 mask=0x3 buffer=1024 latency=10
+449519.250 hal patch-out 1 speaker = 0 15ms
+449519.251 hal patch-out 12 speaker = 0 0ms
+449519.275 hal mode communication = 0 23ms
+449519.293 hal patch-out 1 speaker = 0 15ms
+449519.295 hal patch-out 12 speaker = 0 2ms
+449519.304 hal read 11 frames 91200 in 2054 ms sound
+449519.343 hal standby 11 = 0 38ms
+449519.346 hal close-in 11 2ms
+449519.356 hal open-in 13 mic source=7 = 0 9ms rate=48000 mask=0xc buffer=3840
+449519.356 hal standby 13 = 0 0ms
+449519.358 hal patch-in 13 mic source=7 = 0 1ms
+449519.499 hal patch-out 1 earpiece = 0 138ms
+449519.501 hal patch-out 12 earpiece = 0 2ms
+449520.090 hal read 13 frames 33600 in 732 ms sound
+449520.143 hal standby 13 = 0 52ms
+449520.146 hal close-in 13 1ms
+449525.154 hal wrote 1 frames 1951744 in 41336 ms
+449525.161 hal close-out 1 7ms
+630715.840 pcm 
+630716.860 step app-call-fast-speaker
+449529.326 hal open-out 14 primary speaker = 0 5ms rate=48000 mask=0x3 buffer=4096 latency=42
+449529.329 hal patch-out 14 speaker = 0 0ms
+449529.431 hal patch-out 12 speaker = 0 101ms
+449529.435 hal close-out 14 3ms
+449533.388 hal param BT_SCO=off = 0 1ms
+449533.401 hal open-out 15 primary speaker = 0 9ms rate=48000 mask=0x3 buffer=4096 latency=42
+449533.406 hal patch-out 15 speaker = 0 1ms
+449533.412 hal patch-out 12 speaker = 0 4ms
+449533.416 hal patch-out 15 speaker = 0 1ms
+449533.418 hal patch-out 12 speaker = 0 2ms
+449535.366 hal mode normal = 0 5ms
+449535.368 hal patch-out 15 speaker = 0 1ms
+449535.375 hal patch-out 12 speaker = 0 6ms
+630724.000 pcm 
+630725.020 step phone-call
+449537.415 hal patch-out 15 speaker = 0 1ms
+449537.423 hal patch-out 12 speaker = 0 7ms
+449537.505 hal mode call = 0 82ms
+449538.405 hal patch-out 15 earpiece = 0 897ms
+449538.407 hal patch-out 12 earpiece = 0 1ms
+449538.410 hal voice-volume 0.804 = 0
+449538.696 hal patch-out 15 speaker = 0 284ms
+449538.699 hal patch-out 12 speaker = 0 2ms
+449538.930 hal patch-out 15 earpiece = 0 228ms
+449538.932 hal patch-out 12 earpiece = 0 1ms
+449539.909 hal wrote 12 frames 944128 in 20613 ms
+449539.913 hal close-out 12 4ms
+630729.080 pcm 
+630730.100 step mute
+449542.505 hal param Set_SpeechCall_UL_Mute=1 = 0 12ms
+449543.605 hal param Set_SpeechCall_UL_Mute=0 = 0 24ms
+630732.290 pcm 
+630733.310 step phone-call-speaker
+449545.688 hal voice-volume 0.804 = 0
+449545.983 hal patch-out 15 speaker = 0 291ms
+630736.350 pcm 
+630737.370 step phone-call-bluetooth
+449549.742 hal voice-volume 0.866 = 0
+449550.448 hal wrote 15 frames 782336 in 16983 ms
+449550.512 hal close-out 15 64ms
+449550.517 hal param BT_SCO=on = 0 2ms
+449550.718 hal open-out 16 primary sco = 0 198ms rate=48000 mask=0x3 buffer=4096 latency=42
+449550.722 hal param BT_SCO=on = 0 1ms
+449550.724 hal patch-out 16 sco = 0 1ms
+449550.730 hal patch-out 16 sco = 0 3ms
+630740.410 pcm 
+630741.440 step phone-call-over
+449553.806 hal voice-volume 0.866 = 0
+449553.816 hal voice-volume 0.804 = 0
+449554.133 hal mode normal = 0 316ms
+449554.164 hal patch-out 16 sco = 0 28ms
+449554.270 hal wrote 16 frames 163840 in 3494 ms
+449554.277 hal close-out 16 6ms
+449554.281 hal param BT_SCO=off = 0 2ms
+449554.295 hal open-out 17 primary speaker = 0 10ms rate=48000 mask=0x3 buffer=4096 latency=42
+449554.300 hal param BT_SCO=off = 0 1ms
+449554.301 hal patch-out 17 speaker = 0 1ms
+449554.305 hal patch-out 17 speaker = 0 2ms
+630744.480 pcm 
+630745.510 step microphone-again
+449557.886 hal param BT_SCO=off = 0 1ms
+449557.890 hal open-in 18 mic source=1 = 0 4ms rate=48000 mask=0xc buffer=3840
+449557.890 hal standby 18 = 0 0ms
+449557.891 hal patch-in 18 mic source=1 = 0 0ms
+449557.892 hal standby 18 = 0 0ms
+449557.893 hal close-in 18 1ms
+449557.898 hal open-in 19 mic source=1 = 0 4ms rate=48000 mask=0xc buffer=3840
+449557.898 hal standby 19 = 0 0ms
+449557.900 hal patch-in 19 mic source=1 = 0 1ms
+630748.520 pcm 
+630749.540 step quiet
+449565.874 hal read 19 frames 376320 in 7973 ms sound
+449565.913 hal standby 19 = 0 35ms
+449565.915 hal close-in 19 1ms
+449566.930 hal wrote 17 frames 604160 in 12579 ms
+449567.019 hal close-out 17 88ms

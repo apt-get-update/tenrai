@@ -62,6 +62,8 @@
 #else
 #define FRAMES 1024
 #define LATENCY 42
+#define FAST_FRAMES 256      /* the low-latency output */
+#define FAST_LATENCY 10
 #define VERSION AUDIO_DEVICE_API_VERSION_2_0
 #define START_MS 21
 #define CALL_MS 190
@@ -112,7 +114,7 @@ static void pace(struct pace *p, unsigned frames, unsigned rate)
 struct out {
 	struct audio_stream_out s;   /* first: the HAL hands out this pointer */
 	int id;
-	unsigned rate, channels;
+	unsigned rate, channels, frames, latency;
 	audio_channel_mask_t mask;
 	struct pace pace;
 	int peak;
@@ -130,14 +132,14 @@ struct in {
 
 static uint32_t out_rate(const struct audio_stream *s) { return ((const struct out *) s)->rate; }
 static uint32_t in_rate(const struct audio_stream *s) { return ((const struct in *) s)->rate; }
-static size_t out_size(const struct audio_stream *s) { return FRAMES * 2 * ((const struct out *) s)->channels; }
+static size_t out_size(const struct audio_stream *s) { return ((const struct out *) s)->frames * 2 * ((const struct out *) s)->channels; }
 static size_t in_size(const struct audio_stream *s) { return IN_FRAMES * 2 * ((const struct in *) s)->channels; }
 static audio_channel_mask_t out_mask(const struct audio_stream *s) { return ((const struct out *) s)->mask; }
 static audio_channel_mask_t in_mask(const struct audio_stream *s) { return ((const struct in *) s)->mask; }
 static audio_format_t s16(const struct audio_stream *s) { (void) s; return AUDIO_FORMAT_PCM_16_BIT; }
 static int stream_params(struct audio_stream *s, const char *kv) { (void) s; note("stream-param %s", kv); return 0; }
 static char *no_params(const struct audio_stream *s, const char *k) { (void) s; (void) k; return strdup(""); }
-static uint32_t out_latency(const struct audio_stream_out *s) { (void) s; return LATENCY; }
+static uint32_t out_latency(const struct audio_stream_out *s) { return ((const struct out *) s)->latency; }
 
 /* Accepted and without effect, as measured on the JP2601 (droid-pcm.c). The
  * Xperia's would work, so a call to it would be a second volume: it is told. */
@@ -348,6 +350,14 @@ static int open_out(struct audio_hw_device *d, audio_io_handle_t handle, audio_d
 	}
 #endif
 	o->id = handle;
+	o->frames = FRAMES;
+	o->latency = LATENCY;
+#ifdef FAST_FRAMES
+	if ((flags & AUDIO_OUTPUT_FLAG_FAST) && !(flags & AUDIO_OUTPUT_FLAG_PRIMARY)) {
+		o->frames = FAST_FRAMES;
+		o->latency = FAST_LATENCY;
+	}
+#endif
 	o->rate = c->sample_rate;
 	o->mask = c->channel_mask;
 	o->channels = audio_channel_count_from_out_mask(c->channel_mask);

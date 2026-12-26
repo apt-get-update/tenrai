@@ -12,6 +12,7 @@ MODE=$1
 [ "$MODE" = levels ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = sounds ] && WATCHDOG=${WATCHDOG:-60}
 [ "$MODE" = keepalive ] && WATCHDOG=${WATCHDOG:-220}
+[ "$MODE" = chip ] && WATCHDOG=${WATCHDOG:-180}
 [ "$MODE" = hal ] && { WATCHDOG=${WATCHDOG:-150}; export SIM_LOG=$HOME/tenrai-dl/hal.log; : > "$SIM_LOG"; REC=$HOME/tenrai-dl/halrec.so; }
 [ "$MODE" = voip ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = voip ] && [ "$3" = bt ] && { BTTEST=1; WATCHDOG=${WATCHDOG:-70}; }
@@ -45,7 +46,7 @@ cleanup() {
   echo "pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"
 }
 HEADSET=
-case $MODE in hal) busctl --system get-property org.bluez $D org.bluez.Device1 Connected 2>/dev/null | grep -q true && HEADSET=1 ;; esac
+case $MODE in hal|chip) busctl --system get-property org.bluez $D org.bluez.Device1 Connected 2>/dev/null | grep -q true && HEADSET=1 ;; esac
 trap cleanup EXIT
 trap "exit 1" INT TERM   # or it goes on after the cleanup
 # Masked until the end: an alarm starts the user session again, and with it PulseAudio.
@@ -200,7 +201,7 @@ elif [ "$1" = hal ]; then
 	step app-call; z Communication 1 -p < /dev/zero & A=$!
 	z Communication 1 -r > /dev/null & R=$!
 	sleep 5; kill $A $R; sleep 3
-	# The microphone opened in the call: is it sound, at the right speed, on both channels?
+	# The microphone opened in the call: is it sound, at the right speed, from one or two?
 	# Counted as it comes, nothing is kept.
 	step app-call-first; z Communication 1 -p < /dev/zero & A=$!
 	sleep 3; step app-call-microphone
@@ -209,9 +210,22 @@ import array, os, time
 os.read(0, 4096); a = b""; t = time.monotonic()
 while time.monotonic() - t < 3: a += os.read(0, 65536)
 s = array.array("h", a[:len(a) // 4 * 4])
-print("the microphone in an app call: %d frames a second, %s, channels %s" % (
-    len(s) / 2 / 3, "sound" if any(s) else "SILENT", "equal" if s[::2] == s[1::2] else "DIFFERENT"))'
+print("the microphone in an app call: %d frames a second, %s, %s" % (
+    len(s) / 2 / 3, "sound" if any(s) else "SILENT", "one on both channels" if s[::2] == s[1::2] else "two"))'
 	pkill -P $A; kill $A; sleep 3
+	# A call on the low-latency output (xmatic), beside the music's: both must be on the
+	# earpiece, then on the speaker, also when the primary output is closed by then.
+	if pw-cli ls Node | grep -q '"droid-fast-sink"'; then
+		step app-call-fast
+		pw-cat -p --raw --format s16 --rate 48000 --channels 2 --target droid-fast-sink \
+			-P '{ media.role = "Communication" }' - < /dev/zero & A=$!
+		sleep 9
+		step app-call-fast-speaker
+		C=$(pw-cli ls Device | awk '/^	id /{id=$2} /device.api = "droid-hal"/{print id+0; exit}')
+		I=$(pw-cli e "$C" EnumRoute | awk '/Int /{i=$2} /"output-speaker"/{print i; exit}')
+		pw-cli s "$C" Route "{ index = $I, device = 0, save = true }" > /dev/null
+		sleep 4; kill $A; sleep 3
+	fi
 	step phone-call; say call.route earpieceforcall; say call cellular; sleep 4
 	modem 2; step mute; mute on; mute off
 	step phone-call-speaker; say call.route ihfforcall; sleep 3
@@ -219,6 +233,41 @@ print("the microphone in an app call: %d frames a second, %s, channels %s" % (
 	modem 1; step phone-call-over; say call none; sleep 3
 	step microphone-again; mic
 	step quiet; kill $CAT; sleep 7
+elif [ "$1" = chip ]; then
+	# A tone of 19 kHz at -12 dBFS, too high to be heard, for phone-sim/chip.sh: what the
+	# chip switches on for each output, and whether the phone's own microphone hears it.
+	# The recordings stay on the phone and go at once: only the tone's level is told.
+	F=19000 A=unix:path=$T/pulse/dbus-socket
+	say() { pw-metadata -n tenrai 0 "$1" "$2" > /dev/null; }
+	vol() { dbus-send --peer="$A" --print-reply /com/meego/mainvolume2 org.freedesktop.DBus.Properties.Set \
+		string:com.Meego.MainVolume2 string:CurrentStep variant:uint32:"$1" > /dev/null; sleep 1; }
+	tone() { python3 chip.py tone $F 200 | pw-cat -p --raw --format s16 --rate 48000 --channels 2 -P "{ media.role = \"$1\" }" - ; }
+	mic() { exec pw-cat -r --raw --format s16 --rate 48000 --channels 1 -P "$1" "$2"; }
+	changed() { diff -U0 "$T/idle" "$T/now" | sed -n '/^+++/d; s/^+/   /p'; }
+	shot() {
+		python3 chip.py mixer > "$T/now"
+		mic '{ media.role = "Multimedia" }' "$T/rec" & R=$!
+		sleep 3; kill $R; wait $R 2>/dev/null
+		echo "== $1: $(python3 chip.py level "$T/rec" $F)"; rm -f "$T/rec"
+		changed
+	}
+	python3 chip.py mixer > "$T/idle"
+	shot "nothing plays"
+	tone Multimedia & CAT=$!
+	sleep 3; for s in 11 8 6 3 0 11; do vol $s; shot "speaker, step $s"; done
+	say jack headphone; sleep 2; vol 11; shot "headphones, none plugged in"
+	say jack none; sleep 2
+	mic '{ application.process.binary = "appsupportaudio", media.name = "record-voice", media.role = "Communication" }' /dev/null & M=$!
+	sleep 4; vol 9; vol 5; shot "an Android call: earpiece"
+	kill $M; sleep 4; shot "speaker again"
+	tone Communication & M=$!
+	sleep 4; shot "an app's call: earpiece"
+	pkill -P $M; kill $M; sleep 5
+	say call.route earpieceforcall; say call cellular; sleep 3; shot "a phone call's mode: earpiece"
+	say call.route ihfforcall; sleep 2; shot "a phone call's mode: speaker"
+	say call none; sleep 4; shot "speaker after the call"
+	pkill -P $CAT; kill $CAT; sleep 7
+	python3 chip.py mixer > "$T/now"; echo "== the end: $(changed | grep -c .) changed from the start"
 elif [ "$1" = route ]; then
 	# Silent: ohmd's routes land on the droid card (profile, active routes); with CALL=1
 	# a phone call within 60 s should move them to the earpiece and back; with JACK=1
