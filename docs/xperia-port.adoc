@@ -1,6 +1,6 @@
 = Tenrai on the Sony Xperia 10 III
 
-Status, 26/12/2026: built and tested on the fake phone (`test/phone-sim.sh -p xqbt52`), *not yet on the phone itself*.
+Status, 26/12/2026: runs on the phone. Every case passes on the fake phone (`test/phone-sim.sh -p xqbt52`), and a silent round on the real one (`test/phone-sim/halrec.sh sailfish`) gives the same answers. *Not done: a real call with somebody on the line.*
 
 == What is different there
 
@@ -13,6 +13,7 @@ Status, 26/12/2026: built and tested on the fake phone (`test/phone-sim.sh -p xq
 |Microphone mute in a call |`Set_SpeechCall_UL_Mute` |Android's `set_mic_mute`
 |An app's call |the fast output |the primary output (it is the fast one; `raw` skips the phone's tuning)
 |Call volume |6 steps |10 steps
+|Microphone in an app's call |stereo |mono: the droid plugin doubles it
 |===
 
 == How it is done
@@ -21,10 +22,14 @@ Status, 26/12/2026: built and tested on the fake phone (`test/phone-sim.sh -p xq
 * `tenrai-ril.service` runs Jolla's helper (`audiosystem-passthrough`), as PulseAudio's `module-droid-hidl` did. The modem's word goes: helper → the Sailfish module's D-Bus socket → the droid plugin → the HAL. On a phone without Qualcomm's interface it ends at once.
 * The plugin keeps the calls that are on and tells the HAL again when it is back in call mode (WirePlumber crashed in a call).
 
+== What the round on the phone showed
+
+`test/phone-sim/hal-xqbt52.log`, zeros played, nobody on the line:
+
+* On the modem's word the kernel opens `VoiceMMode1`, both ways; it stays through speaker, mute and Bluetooth, and closes on the modem's last word. So the way from the modem to the chip is whole.
+* The HAL accepts every mode, route, mute and volume that Tenrai sends.
+* The microphone opened in an app's call gives sound, at the right speed. Before the fix it gave none: the HAL has one channel there and the plugin wanted two.
+
 == What the fake phone knows
 
-Its files are the phone's own. Its HAL follows Qualcomm's public source (branch `LA.UM.9.12.c25`); 89 % of the text in the phone's HAL file is in it. Not known: the real delays, what Sony changed, and how a real call sounds.
-
-== On the phone, one day
-
-Music, a phone call (earpiece, speaker, mute, Bluetooth), an app's call, headphones. The way back is `tenrai-switch pulseaudio`.
+Its files are the phone's own, its buffers and delays are the recorded ones. Its rules for a call follow Qualcomm's public source (branch `LA.UM.9.12.c25`). Not known: how loud and how clean a real call sounds.

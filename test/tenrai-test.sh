@@ -12,7 +12,7 @@ MODE=$1
 [ "$MODE" = levels ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = sounds ] && WATCHDOG=${WATCHDOG:-60}
 [ "$MODE" = keepalive ] && WATCHDOG=${WATCHDOG:-220}
-[ "$MODE" = hal ] && { WATCHDOG=${WATCHDOG:-90}; export SIM_LOG=$HOME/tenrai-dl/hal.log; : > "$SIM_LOG"; REC=$HOME/tenrai-dl/halrec.so; }
+[ "$MODE" = hal ] && { WATCHDOG=${WATCHDOG:-150}; export SIM_LOG=$HOME/tenrai-dl/hal.log; : > "$SIM_LOG"; REC=$HOME/tenrai-dl/halrec.so; }
 [ "$MODE" = voip ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = voip ] && [ "$3" = bt ] && { BTTEST=1; WATCHDOG=${WATCHDOG:-70}; }
 mkdir -p spa/droid lib && cp libspa-droid.so spa/droid/ && cp libwireplumber-module-sailfish.so lib/
@@ -172,7 +172,25 @@ elif [ "$1" = voip ]; then
 elif [ "$1" = hal ]; then
 	# Silent (zeros), for phone-sim/halrec.sh: every mode and route a phone call,
 	# an app's call and the jack ask for, set through the policy's own metadata.
-	step() { sleep 1; echo "$(cut -d' ' -f1 /proc/uptime)0 step $1" >> "$SIM_LOG"; }
+	# "pcm": what the kernel has open then, so what the chip was really told to run.
+	pcm() {
+		echo "$(cut -d' ' -f1 /proc/uptime)0 pcm $(for f in /proc/asound/card0/pcm*/sub0; do
+			s=$(sed -n 's/^state: //p' "$f/status" 2>/dev/null); [ -n "$s" ] || continue
+			h=$(sed -n 's/^\(rate\|period_size\|buffer_size\): \([0-9]*\).*/\2/p' "$f/hw_params" | paste -sd/)
+			echo "$(sed -n 's/^id: \([^ ]*\).*/\1/p; s/^stream: \(.\).*/\1/p' "$f/info" | paste -sd:)=$s,$h"
+		done | tr '\n' ' ')" >> "$SIM_LOG"
+	}
+	step() { pcm; sleep 1; echo "$(cut -d' ' -f1 /proc/uptime)0 step $1" >> "$SIM_LOG"; }
+	# Qualcomm: the modem's word, by the way tenrai-ril.service's helper takes.
+	modem() {
+		grep -q IQcRilAudio /vendor/etc/vintf/manifest.xml || return 0
+		step "modem-$1"
+		dbus-send --peer="unix:path=$T/pulse/dbus-socket" --print-reply /org/sailfishos/audiosystempassthrough \
+			org.SailfishOS.AudioSystemPassthrough.set_parameters string:"vsid=297816064;call_state=$1" > /dev/null
+		sleep 3
+	}
+	mute() { pw-cli s "$(pw-cli ls Node | awk '/^\tid /{id=$2} /"droid-sink"/{print id+0; exit}')" \
+		Props "{ params = [ \"droid.uplink-mute\" \"$1\" ] }" > /dev/null; sleep 1; }
 	say() { pw-metadata -n tenrai 0 "$1" "$2" > /dev/null; }
 	z() { exec pw-cat --raw --format s16 --rate 48000 --channels "$2" -P "{ media.role = \"$1\" }" "$3" - ; }
 	mic() { z Multimedia 1 -r > /dev/null & R=$!; sleep 3; kill $R; }
@@ -182,10 +200,23 @@ elif [ "$1" = hal ]; then
 	step app-call; z Communication 1 -p < /dev/zero & A=$!
 	z Communication 1 -r > /dev/null & R=$!
 	sleep 5; kill $A $R; sleep 3
+	# The microphone opened in the call: is it sound, at the right speed, on both channels?
+	# Counted as it comes, nothing is kept.
+	step app-call-first; z Communication 1 -p < /dev/zero & A=$!
+	sleep 3; step app-call-microphone
+	pw-cat -r --raw --format s16 --rate 48000 --channels 2 -P '{ media.role = "Communication" }' - 2> /dev/null | python3 -c '
+import array, os, time
+os.read(0, 4096); a = b""; t = time.monotonic()
+while time.monotonic() - t < 3: a += os.read(0, 65536)
+s = array.array("h", a[:len(a) // 4 * 4])
+print("the microphone in an app call: %d frames a second, %s, channels %s" % (
+    len(s) / 2 / 3, "sound" if any(s) else "SILENT", "equal" if s[::2] == s[1::2] else "DIFFERENT"))'
+	pkill -P $A; kill $A; sleep 3
 	step phone-call; say call.route earpieceforcall; say call cellular; sleep 4
+	modem 2; step mute; mute on; mute off
 	step phone-call-speaker; say call.route ihfforcall; sleep 3
 	step phone-call-bluetooth; say call.route bthfpforcall; sleep 3
-	step phone-call-over; say call none; sleep 3
+	modem 1; step phone-call-over; say call none; sleep 3
 	step microphone-again; mic
 	step quiet; kill $CAT; sleep 7
 elif [ "$1" = route ]; then

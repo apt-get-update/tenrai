@@ -16,7 +16,7 @@ image:docs/tests.svg[Tests] image:docs/lint.svg[Lint] image:docs/secrets.svg[Sec
 
 PipeWire on Sailfish OS, for the Jolla Phone 2026 (JP2601).
 
-The package also has a build for the Sony Xperia 10 III. It passes the tests on a fake phone; nobody has tried it on a real one yet (`docs/xperia-port.adoc`).
+The package also has a build for the Sony Xperia 10 III. It runs there and passes the tests; a real call with somebody on the line is still to be made (`docs/xperia-port.adoc`).
 
 WARNING: Tenrai changes the audio of the whole phone and is highly experimental. It is optional: Ryūgin and Fuyō play the same without it.
 

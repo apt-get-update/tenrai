@@ -438,6 +438,29 @@ SimpleEventHook {
   end
 }:register ()
 
+-- An app in a call sets a port (pipewire-pulse sets the Route with save =
+-- true; WirePlumber's own routes have save = false): keep its choice. A
+-- volume change on the route is saved too, but on the route already there.
+function readAppRoutes (dev)
+  if mode ~= "voip" then
+    return false
+  end
+  local changed = false
+  for p in dev:iterate_params ("Route") do
+    local route = cutils.parseParam (p, "Route")
+    local name = route and route.save and route.name
+    if name and name:find ("^output%-") and name ~= lastOut and name ~= appOut then
+      appOut, changed = name, true
+    elseif name and name:find ("^input%-") and name ~= lastMic and name ~= appMic then
+      appMic, changed = name, true
+    end
+  end
+  if changed then
+    log:info (string.format ("tenrai: the app's route %s, %s", appOut, appMic))
+  end
+  return changed
+end
+
 -- Before WirePlumber's stored and best routes: they pick by availability, a
 -- phone picks by what is going on.
 SimpleEventHook {
@@ -453,6 +476,9 @@ SimpleEventHook {
     local dev = event:get_subject ()
     local selected = event:get_data ("selected-routes") or Properties ()
     local profile = currentProfile (dev)
+    -- A selection that waited in the queue runs before tenrai/app-route does,
+    -- and would undo the choice that hook has not read yet.
+    readAppRoutes (dev)
     local out, mic = wantedRoutes ()
 
     for p in dev:iterate_params ("EnumRoute") do
@@ -470,9 +496,6 @@ SimpleEventHook {
   end
 }:register ()
 
--- An app in a call sets a port (pipewire-pulse sets the Route with save =
--- true; WirePlumber's own routes have save = false): keep its choice. A
--- volume change on the route is saved too, but on the route already there.
 -- Before WirePlumber's own hook: that one selects the routes again at once,
 -- and the app's choice would be gone before it is read here.
 SimpleEventHook {
@@ -489,18 +512,7 @@ SimpleEventHook {
     if mode ~= "voip" or dev.properties ["device.api"] ~= "droid-hal" then
       return
     end
-    local changed = false
-    for p in dev:iterate_params ("Route") do
-      local route = cutils.parseParam (p, "Route")
-      local name = route and route.save and route.name
-      if name and name:find ("^output%-") and name ~= lastOut and name ~= appOut then
-        appOut, changed = name, true
-      elseif name and name:find ("^input%-") and name ~= lastMic and name ~= appMic then
-        appMic, changed = name, true
-      end
-    end
-    if changed then
-      log:info (string.format ("tenrai: the app's route %s, %s", appOut, appMic))
+    if readAppRoutes (dev) then
       reselect ()
     end
   end

@@ -133,6 +133,7 @@ struct impl {
 	char config_file[192];
 	uint32_t pref_rate;         /* preferred values from the node properties */
 	uint32_t pref_channels;
+	bool mono;                   /* capture: the HAL gives one channel, the port has two */
 	char wanted_port[64];       /* route requested by the device */
 	char wanted_route[64];      /* ... under the name the device uses for it */
 	bool open_is_bt;            /* the open stream was opened on a BT SCO port */
@@ -273,10 +274,30 @@ static bool input_stream_alive(struct impl *this)
 	return this->stream && this->stream->input && this->stream->input->stream;
 }
 
+/* The HAL may change rate and channel count while opening, and again each time
+ * the stream is opened for another audio source. Our port has already
+ * negotiated a format, though - a deviation would silently bend pitch and
+ * channel mapping. Only one is ours to mend: a microphone with one channel for
+ * a port with two, as the Xperia's input for an app's call (voip_tx) has it;
+ * reader_thread() doubles it. The rest fails honestly, with the actual values. */
+static bool input_format_fits(struct impl *this, const pa_sample_spec *spec)
+{
+	const pa_sample_spec *got = pa_droid_stream_sample_spec(this->stream);
+
+	this->mono = got->channels == 1 && spec->channels == 2;
+	if (got->rate == spec->rate && got->format == spec->format &&
+	    (got->channels == spec->channels || this->mono))
+		return true;
+	spa_log_error(this->log, NAME " HAL delivered a different format than negotiated: "
+			"%u Hz/%u channels/format %d instead of %u Hz/%u channels/format %d",
+			got->rate, got->channels, got->format,
+			spec->rate, spec->channels, spec->format);
+	return false;
+}
+
 static int hal_open_input(struct impl *this, const pa_sample_spec *spec,
 		const pa_channel_map *map)
 {
-	const pa_sample_spec *got;
 	dm_config_port *mix, *dev;
 
 	/* Same as on the output side: the HAL wants to know about Bluetooth
@@ -318,17 +339,7 @@ static int hal_open_input(struct impl *this, const pa_sample_spec *spec,
 		}
 	}
 
-	/* The HAL may change rate and channel count while opening. Our port has
-	 * already negotiated a format, though - a deviation would silently bend
-	 * pitch and channel mapping. Better to fail honestly and report the
-	 * actual values. */
-	got = pa_droid_stream_sample_spec(this->stream);
-	if (got->rate != spec->rate || got->channels != spec->channels ||
-	    got->format != spec->format) {
-		spa_log_error(this->log, NAME " HAL delivered a different format than negotiated: "
-				"%u Hz/%u channels/format %d instead of %u Hz/%u channels/format %d",
-				got->rate, got->channels, got->format,
-				spec->rate, spec->channels, spec->format);
+	if (!input_format_fits(this, spec)) {
 		pa_droid_stream_unref(this->stream);
 		this->stream = NULL;
 		return -EINVAL;
@@ -369,13 +380,13 @@ static int hal_open_input(struct impl *this, const pa_sample_spec *spec,
 	 * never computes it. So estimate it ourselves: one HAL period. */
 	{
 		size_t bufsz = pa_droid_stream_buffer_size(this->stream);
-		uint64_t bytes_per_sec = (uint64_t) spec->rate * 2 * spec->channels;
+		uint64_t bytes_per_sec = (uint64_t) spec->rate * 2 * (this->mono ? 1 : spec->channels);
 		this->hal_latency_ns = (bufsz && bytes_per_sec)
 			? (uint64_t) bufsz * SPA_NSEC_PER_SEC / bytes_per_sec : 0;
 	}
 	latency_changed(this);
 	spa_log_info(this->log, NAME " capture stream open: %s, %u Hz, %u channels, buffer %zu B",
-			this->mix_port_name, spec->rate, spec->channels,
+			this->mix_port_name, spec->rate, this->mono ? 1 : spec->channels,
 			pa_droid_stream_buffer_size(this->stream));
 	return 0;
 }
@@ -1419,7 +1430,7 @@ static int timer_start(struct impl *this)
 
 	/* Period from the HAL buffer size: buffer_size / (2 bytes * channels) frames */
 	this->rate = rate;
-	this->quantum = bufsz ? (uint32_t) (bufsz / (2 * channels)) : 1024;
+	this->quantum = bufsz ? (uint32_t) (bufsz / (2 * (this->mono ? 1 : channels))) : 1024;
 	if (this->quantum == 0)
 		this->quantum = 1024;
 	if (this->position && this->position->clock.target_duration)
@@ -1561,6 +1572,17 @@ static bool capture_push(struct impl *this, const uint8_t *buf, size_t size)
 	return true;
 }
 
+/* One channel becomes two, in place, from the end. The buffer holds twice size. */
+static size_t mono_to_stereo(uint8_t *buf, size_t size)
+{
+	int16_t *p = (int16_t *) buf;
+	size_t i;
+
+	for (i = size / 2; i-- > 0; )
+		p[2 * i] = p[2 * i + 1] = p[i];
+	return size / 2 * 4;
+}
+
 /* Capture: pa_droid_stream_read blocks until the next HAL period and thereby
  * sets the pace. Hence a thread of its own as well. */
 static void *reader_thread(void *arg)
@@ -1572,7 +1594,7 @@ static void *reader_thread(void *arg)
 
 	if (chunk == 0 || chunk > RING_SIZE / 2)
 		chunk = 4096;
-	buf = malloc(chunk);
+	buf = malloc(this->mono ? 2 * chunk : chunk);
 	if (!buf)
 		return NULL;
 
@@ -1611,7 +1633,7 @@ static void *reader_thread(void *arg)
 		this->bytes_written += (uint64_t) r;
 		this->n_write++;
 
-		capture_push(this, buf, (size_t) r);
+		capture_push(this, buf, this->mono ? mono_to_stereo(buf, (size_t) r) : (size_t) r);
 	}
 
 	free(buf);
@@ -2990,12 +3012,16 @@ static void reapply_audio_source(struct impl *this)
 		DIAG(this, "audio source back to %s", audio_source(this));
 	pa_proplist_free(pl);
 
-	if (!resume)
+	/* The next start only starts the reader: it must know the channels. */
+	if (!resume) {
+		if (input_stream_alive(this))
+			input_format_fits(this, &spec);
 		return;
+	}
 	/* A reopen that failed twice leaves no stream at all. Reading from it
 	 * would dereference NULL; staying stopped records silence until the
 	 * next Suspend closes the rest and the next Start opens it afresh. */
-	if (!input_stream_alive(this)) {
+	if (!input_stream_alive(this) || !input_format_fits(this, &spec)) {
 		spa_log_error(this->log, NAME " the input did not come back after "
 				"restoring the audio source - capture stays stopped");
 		return;

@@ -5,14 +5,14 @@
  * Jolla's droid-util in it. Unlike spa-droid's own tests/hal-stub.c, which
  * replaces droid-util, the cut is at the HAL itself. It proves what Tenrai
  * asks of the HAL and how loud the sound is that reaches it. Its buffers,
- * answers and delays are the JP2601's, as recorded (halrec.sh); what the
- * chip then does with the sound is not here.
+ * answers and delays are the phone's, as recorded (halrec.sh): the JP2601's,
+ * or with DROID_QCOM the Xperia 10 III's. What the chip then does with the
+ * sound is not here.
  *
- * With DROID_QCOM it is the Xperia 10 III's: nothing was recorded there. Its
- * buffers and its rules for a call come from Qualcomm's public source of that
- * HAL (git.codelinaro.org/clo/la/platform/hardware/qcom/audio, branch
- * LA.UM.9.12.c25, hal/: 89 % of the text in the phone's own file is in it).
- * The delays stay the JP2601's.
+ * The Xperia's rules for a call come from Qualcomm's public source of its HAL
+ * (git.codelinaro.org/clo/la/platform/hardware/qcom/audio, branch
+ * LA.UM.9.12.c25, hal/); the recorded round agrees: its kernel opens
+ * VoiceMMode1 on the modem's word, and closes it.
  *
  * Every request is one line in $SIM_LOG. Streams run at real speed, and the
  * peak level of an output is logged whenever it moves ("level").
@@ -41,27 +41,41 @@
 
 #include "haltrace.h"
 
-/* As the JP2601's HAL answers (test/phone-sim/hal-jp2601.log, made by halrec.sh):
- * its buffers, and how long it takes over what is slow. */
+/* As the phone's HAL answers (test/phone-sim/hal-*.log, made by halrec.sh): its
+ * buffers, and how long it takes over what is slow. */
 #ifdef DROID_QCOM
-#define FRAMES 240           /* LOW_LATENCY_OUTPUT_PERIOD_SIZE, two of them */
-#define LATENCY 10
+#define FRAMES 192
+#define LATENCY 8
 #define VERSION AUDIO_DEVICE_API_VERSION_3_0
+#define START_MS 834         /* opening the HAL */
+#define CALL_MS 0            /* into a phone call */
+#define CALL_END_MS 0
+#define COMM_MS 45           /* into and out of an app's call */
+#define ROUTE_MS 110         /* a running output to another device */
+#define CALL_ROUTE_MS 215
+#define SCO_ROUTE_MS 303
+#define SCO_OPEN_MS 0
+#define OPEN_MS 0
+#define STANDBY_MS 25        /* a microphone that ran */
+#define CLOSE_MS 154         /* an output that ran */
+#define VOICE_MS 97          /* the modem's word: the call's voice starts */
 #else
 #define FRAMES 1024
 #define LATENCY 42
 #define VERSION AUDIO_DEVICE_API_VERSION_2_0
-#endif
-#define IN_FRAMES 960
-#define CALL_MS 190          /* into a phone call */
+#define START_MS 21
+#define CALL_MS 190
 #define CALL_END_MS 320
-#define COMM_MS 15           /* into and out of an app's call */
-#define ROUTE_MS 120         /* a running output to another device */
+#define COMM_MS 15
+#define ROUTE_MS 120
 #define CALL_ROUTE_MS 260
+#define SCO_ROUTE_MS CALL_ROUTE_MS
 #define SCO_OPEN_MS 190
 #define OPEN_MS 7
-#define STANDBY_MS 40        /* a microphone that ran */
-#define CLOSE_MS 50          /* an output that ran */
+#define STANDBY_MS 40
+#define CLOSE_MS 50
+#endif
+#define IN_FRAMES 960
 #define MIC_LEVEL 8192       /* what the microphone hears: a square wave */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -228,6 +242,8 @@ static void update_calls(void)
 	for (int i = 0; i < 2; i++) {
 		bool on = voice.wanted[i];
 
+		if (on != voice.active[i])
+			busy(VOICE_MS);
 		if (on != voice.active[i])
 			note(on ? "voice-start %d %s" : "voice-stop %d", i, device_name(voice.device));
 		voice.active[i] = on;
@@ -416,7 +432,8 @@ static int patch(struct audio_hw_device *d, unsigned ns, const struct audio_port
 	*handle = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
 	if (src->type == AUDIO_PORT_TYPE_MIX) {
 		if (routed[src->ext.mix.handle % 64] != snk->ext.device.type)
-			busy(mode == AUDIO_MODE_IN_CALL ? CALL_ROUTE_MS : ROUTE_MS);
+			busy(mode != AUDIO_MODE_IN_CALL ? ROUTE_MS :
+					strcmp(device_name(snk->ext.device.type), "sco") ? CALL_ROUTE_MS : SCO_ROUTE_MS);
 		routed[src->ext.mix.handle % 64] = snk->ext.device.type;
 		note("patch-out %d %s", src->ext.mix.handle, device_name(snk->ext.device.type));
 #ifdef DROID_QCOM
@@ -454,6 +471,7 @@ static struct audio_hw_device device = {
 static int module_open(const struct hw_module_t *m, const char *id, struct hw_device_t **res)
 {
 	(void) m; (void) id;
+	busy(START_MS);
 	note("open");
 	*res = &device.common;
 	return 0;

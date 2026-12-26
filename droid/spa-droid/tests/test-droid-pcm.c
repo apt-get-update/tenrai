@@ -676,6 +676,24 @@ static void test_hal_open_capture(void)
 	free_node(this);
 
 	reset_all();
+	hal_stub.channels = 1;
+	this = make_node(true, playback_info());
+	negotiate(this, 48000, 2);
+	check_int("a microphone with one channel is taken for a port with two",
+			0, hal_open(this));
+	check_int("its latency counts one channel", 4096ll * SPA_NSEC_PER_SEC / 96000,
+			(int64_t) this->hal_latency_ns);
+	{
+		int16_t p[8] = { 1, -2, 3, 4 };
+
+		check_int("and its sound goes to both", 16, (int) mono_to_stereo((uint8_t *) p, 8));
+		check("in order", p[0] == 1 && p[1] == 1 && p[2] == -2 && p[3] == -2 &&
+				p[4] == 3 && p[5] == 3 && p[6] == 4 && p[7] == 4);
+	}
+	hal_close(this);
+	free_node(this);
+
+	reset_all();
 	hal_stub.reconfigure_works = false;
 	this = make_node(true, playback_info());
 	negotiate(this, 48000, 2);

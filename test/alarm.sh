@@ -24,7 +24,8 @@ fail=0
 # A private sound session in $T: pipewire, pipewire-pulse, wireplumber.
 start() {
 	T=$(mktemp -d "${TMPDIR:-/tmp}/tenrai-alarm.XXXXXX")
-	mkdir -p "$T/run" "$T/state" "$T/cfg/wireplumber/wireplumber.conf.d" \
+	# run/pulse at once: pactl and pipewire-pulse both make it, and the second to come fails.
+	mkdir -p "$T/run/pulse" "$T/state" "$T/cfg/wireplumber/wireplumber.conf.d" \
 		"$T/cfg/pipewire/pipewire-pulse.conf.d"
 	cp dist/wireplumber/wireplumber.conf.d/40-tenrai.conf "$T/cfg/wireplumber/wireplumber.conf.d/"
 	cp dist/pipewire/pipewire-pulse.conf.d/40-tenrai.conf "$T/cfg/pipewire/pipewire-pulse.conf.d/"

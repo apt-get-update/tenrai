@@ -8,11 +8,13 @@ level), Bluetooth, ohmd or the player, not at Tenrai's own state.
 import array
 import glob
 import importlib
+import itertools
 import math
 import os
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import threading
@@ -33,6 +35,7 @@ QCOM = os.environ["SIM_PHONE"] == "xqbt52"     # the Xperia 10 III, else the Jol
 VARIANT = "-xqbt52" if QCOM else ""
 HALSIM = BUILD + "/halsim" + VARIANT + ".so"
 RIL = ("/org/sailfishos/audiosystempassthrough", "org.SailfishOS.AudioSystemPassthrough")
+MIC_HZ = 500                                   # halsim.c's in_read
 VSID = ("297816064", "299651072")              # a SIM each, the HAL's VOICEMMODE1 and 2
 ROOT = "/var/lib/nemo-pulseaudio-parameters/algs/mainvolume/"
 FIFO = "/dev/input/event0"
@@ -71,7 +74,7 @@ class Phone:
         self.fifo = self.peer = None
         self.signals = []
         self.line = False         # the modem has a call
-        for d in ("run", "state", "cfg", "data/wireplumber/scripts/monitors",
+        for d in ("run/pulse", "state", "cfg", "data/wireplumber/scripts/monitors",
                   "data/wireplumber/scripts/tenrai", "spa/droid"):
             os.makedirs(self.dir + "/" + d)
         for d in ("pipewire", "wireplumber"):
@@ -270,20 +273,27 @@ class Phone:
     def play(self, name, *props, sink=None):
         return Tone(self, name, props, sink)
 
-    def mic_level(self, seconds=1.0, *props):
-        """What an app hears on the microphone, in dB."""
+    def mic(self, seconds=1.0, *props, after=0.5):
+        """What an app hears on the microphone for the last seconds: the level in dB, the pitch of
+        the sound in it, and how much of the time there is none."""
         cmd = ["pacat", "-r", "--raw", "--format=s16le", "--rate=48000", "--channels=2",
                "--latency-msec=50", "--client-name=recorder"] + ["--property=" + p for p in props]
         p = subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        timer = threading.Timer(seconds + 5, p.kill)
+        timer = threading.Timer(seconds + after + 5, p.kill)
         timer.start()
-        data = p.stdout.read(int(RATE * 4 * (seconds + 0.5)))
+        data = p.stdout.read(int(RATE * 4 * (seconds + after)))
         timer.cancel()
         p.kill()
         p.wait()
         a = array.array("h", data[-(int(RATE * 4 * seconds) // 4 * 4):] or b"\0\0")
         peak = max(max(a), -min(a))
-        return 20 * math.log10(peak / 32768) if peak else -120.0
+        left = a[::2]
+        runs = [len(list(g)) for x, g in itertools.groupby(left, lambda v: (v > 0) - (v < 0)) if x]
+        hz = RATE / 2 / statistics.median(runs) if runs else 0.0
+        return (20 * math.log10(peak / 32768) if peak else -120.0), hz, left.count(0) / len(left)
+
+    def mic_level(self, seconds=1.0, *props):
+        return self.mic(seconds, *props)[0]
 
     def set_jack(self, state):
         """0 nothing, 1 headphones, 2 a headset with a microphone."""
@@ -664,6 +674,31 @@ def voip(ph):
     ph.heard("speaker", IHF[6])
 
 
+def voip_mic(ph):
+    """the microphone in an app's call, opened in it or before it: the app hears it, whole, at the right pitch"""
+    def heard(what, got):
+        if got[0] < -20 or abs(got[1] - MIC_HZ) > MIC_HZ / 20 or got[2] > 0.1:
+            raise Failed("%s: the microphone at %.0f dB, %.0f Hz (%d wanted), silent %.0f %% of the time" % (
+                what, got[0], got[1], MIC_HZ, got[2] * 100))
+
+    t = ph.play("app", "media.role=phone")
+    ph.routed("communication", "earpiece")
+    heard("opened in the call", ph.mic(1.0, "media.role=phone", after=1))
+    t.stop()
+    ph.routed("normal", "speaker")
+    got = []
+    rec = threading.Thread(target=lambda: got.append(ph.mic(1.0, "media.role=phone", after=6)))
+    rec.start()
+    time.sleep(1.5)
+    t = ph.play("app", "media.role=phone")
+    ph.routed("communication", "earpiece", "mic")
+    rec.join()
+    heard("opened before the call", got[0])
+    t.stop()
+    ph.routed("normal", "speaker")
+    heard("after the call", ph.mic(1.0, after=1))
+
+
 def voip_speaker(ph):
     """the app's speaker button in its call wins, until the call ends"""
     t = ph.play("app", "media.role=phone")
@@ -711,8 +746,10 @@ def bluetooth_button(ph):
     ph.bluetooth()
     ph.play("music", "media.role=music")
     ph.expect("a2dp sound")
+    since = ph.mark()
     ph.step(10)
     ph.at_step(10)
+    ph.expect(r"set Volume \d+", since)      # or the phone's own step comes after the button's
     ph.sim("HeadsetVolume", dbus.UInt16(127))
     ph.at_step(len(steps("bta2dp")) - 1)
 
@@ -959,8 +996,8 @@ def ohmd_voip_speaker(ph):
 
 def round_of(lines):
     """What a recorded round (tenrai-test.sh hal) came to: the outputs that held for a second and more,
-    in order; the microphones that did; how the HAL's streams are."""
-    outs, mics, streams = [], set(), set()
+    in order; the microphones that did; how the HAL's streams are; when a call's voice ran (Qualcomm)."""
+    outs, mics, streams, voice = [], set(), set(), [False]
     mode, out, mic, since = "normal", None, None, 0.0
 
     def held(now):
@@ -972,6 +1009,10 @@ def round_of(lines):
 
     for line in lines:
         w = line.split()
+        on = {"pcm": "VoiceMMode1" in line, "voice-start": True, "voice-stop": False}.get(
+            w[2] if w[1] == "hal" else w[1], voice[-1])
+        if on != voice[-1]:
+            voice.append(on)
         if w[1] != "hal":
             continue
         what, a = w[2], w[3:]
@@ -994,11 +1035,11 @@ def round_of(lines):
             held(float(w[0]))
             (mode, out, mic), since = new, float(w[0])
     held(float(lines[-1].split()[0]))
-    return outs, mics, streams
+    return outs, mics, streams, voice
 
 
 def hal_recorded(ph):
-    """the round recorded on the JP2601's real HAL: Tenrai asks the fake one for the same, and gets the same"""
+    """the round recorded on the phone's real HAL: Tenrai asks the fake one for the same, and gets the same"""
     def say(key, value):
         subprocess.run(["pw-metadata", "-n", "tenrai", "0", key, value], env=ph.env,
                        stdout=subprocess.DEVNULL, check=True)
@@ -1014,30 +1055,35 @@ def hal_recorded(ph):
     for jack in ("headphone", "none"):
         say("jack", jack)
         time.sleep(3)
-    t = ph.play("app", "media.role=phone")
-    mic("app-mic", "phone", 5)
-    t.stop()
-    time.sleep(4)                            # as the round: the policy holds a call 2 s
+    with open(SRC + "/test/phone-sim/hal-%s.log" % os.environ["SIM_PHONE"], encoding="utf-8") as f:
+        real = [s for s in f.read().splitlines() if s]
+    for _ in range(2 if any("step app-call-first" in s for s in real) else 1):
+        t = ph.play("app", "media.role=phone")
+        mic("app-mic", "phone", 5)
+        t.stop()
+        time.sleep(4)                        # as the round: the policy holds a call 2 s
     say("call.route", "earpieceforcall")
     say("call", "cellular")
     time.sleep(4)
+    ph.modem(True)
+    time.sleep(3)
     for route in ("ihfforcall", "bthfpforcall"):
         say("call.route", route)
         time.sleep(3)
+    ph.modem(False)
+    time.sleep(2)
     say("call", "none")
     time.sleep(3)
     mic("recorder", "music", 3)
     time.sleep(1)
-    with open(SRC + "/test/phone-sim/hal-jp2601.log", encoding="utf-8") as f:
-        real = round_of([s for s in f.read().splitlines() if s])
-    for what, there, here in zip(("outputs", "microphones", "streams"), real, round_of(ph.lines())):
+    for what, there, here in zip(("outputs", "microphones", "streams", "a call's voice"), round_of(real), round_of(ph.lines())):
         if there != here:
             raise Failed("%s: the phone %s; here %s" % (what, there, here))
 
 
 CASES = [start, hal_recorded, music, untagged, alarm, ringtone, headphones, headset, loud, unplug, call,
          call_user_pause, unplug_in_call,
-         mic_after_call, voip, voip_speaker, android_call, bluetooth, bluetooth_button,
+         mic_after_call, voip, voip_mic, voip_speaker, android_call, bluetooth, bluetooth_button,
          bluetooth_ringtone, bluetooth_call, bluetooth_voip, usb, limit, keepalive, crash,
          crash_in_call, crash_in_voip, ohmd_start, ohmd_android_music, ohmd_android_call,
          ohmd_android_call_bluetooth, ohmd_android_call_joined, ohmd_headphones, ohmd_voip_speaker]
@@ -1050,8 +1096,8 @@ def main():
         sys.modules["sim"] = sys.modules[__name__]
         sys.path.insert(0, "/app")
         cases = importlib.import_module("cases").CASES
-    elif QCOM:                               # nothing was recorded on it
-        cases = [c for c in CASES if c is not hal_recorded] + [call_modem]
+    elif QCOM:
+        cases = CASES + [call_modem]
     if "-l" in args:
         for c in cases:
             print("%-20s %s" % (c.__name__, c.__doc__))
