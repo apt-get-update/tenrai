@@ -822,9 +822,8 @@ def ohmd_android_music(ph):
     ph.heard("speaker", IHF[6])
 
 
-def ohmd_android_call(ph):
-    """an Android call from silence: ohmd grants the microphone and the caller's voice, on the earpiece"""
-    ph.step(6)
+def android_call_from_silence(ph):
+    """The bridge's order: the call's grant, the microphone, the caller's voice."""
     ph.sim("Android", "call", True)
     ph.expect("android voice granted 5")
     android_mic(ph)
@@ -833,20 +832,157 @@ def ohmd_android_call(ph):
     except Failed:
         raise Known("the phone's policy refuses the caller's voice: its aliencall does not share the sound") from None
     android_tone(ph)
-    wait("the caller on the earpiece", lambda: any(
-        o["device"] == "earpiece" and o["level"] > -60 for o in ph.hal()["outs"].values()),
+
+
+def caller_on(ph, device):
+    wait("the caller on " + device, lambda: any(
+        o["device"] == device and o["level"] > -60 for o in ph.hal()["outs"].values()),
         now=lambda: ph.hal()["outs"])
+
+
+def ohmd_android_call(ph):
+    """an Android call from silence: ohmd grants the microphone and the caller's voice, on the earpiece"""
+    ph.step(6)
+    android_call_from_silence(ph)
+    caller_on(ph, "earpiece")
     ph.never("hal mode communication", 0)
     ph.kill("android mic")
     ph.sim("Android", "call", False)
     ph.routed("normal", "speaker")
 
 
-CASES = [start, music, untagged, alarm, ringtone, headphones, headset, loud, unplug, call,
+def ohmd_android_call_bluetooth(ph):
+    """the same on a Bluetooth headset: the caller and the microphone on its call link, and it closes after"""
+    ph.bluetooth()
+    ph.step(10)
+    since = ph.mark()
+    android_call_from_silence(ph)
+    caller_on(ph, "sco")
+    ph.routed("normal", "sco", "sco-mic")
+    ph.expect("sco acquired", since)
+    ph.stays(3, "sco closed|hal mode communication", since)
+    for t in list(ph.tones):
+        t.stop()
+    ph.kill("android mic")
+    ph.sim("Android", "call", False)
+    ph.expect("sco closed", since)
+    ph.routed("normal")
+
+
+def ohmd_android_call_joined(ph):
+    """a headset that connects in the middle of an Android call takes it"""
+    ph.step(6)
+    android_call_from_silence(ph)
+    caller_on(ph, "earpiece")
+    since = ph.mark()
+    ph.sim("Connect")
+    caller_on(ph, "sco")
+    ph.expect("sco acquired", since)
+    ph.stays(3, "sco closed|hal mode communication", since)
+
+
+def ohmd_headphones(ph):
+    """headphones with the phone's own ohmd: the music moves to them; pulled out, the player pauses"""
+    ph.play("music", "media.role=music")
+    ph.step(7)
+    ph.heard("speaker", IHF[7])
+    ph.set_jack(1)
+    ph.heard("headphone", LINEOUT[8])
+    ph.stays(1, "player pause", 0)
+    ph.set_jack(0)
+    ph.expect("player pause")
+    ph.heard("speaker", IHF[7])
+
+
+def ohmd_voip_speaker(ph):
+    """the speaker button in an app's call, with the phone's own ohmd: it wins until the call ends"""
+    voip_speaker(ph)
+
+
+def round_of(lines):
+    """What a recorded round (tenrai-test.sh hal) came to: the outputs that held for a second and more,
+    in order; the microphones that did; how the HAL's streams are."""
+    outs, mics, streams = [], set(), set()
+    mode, out, mic, since = "normal", None, None, 0.0
+
+    def held(now):
+        if now - since > 1.5:
+            if out and outs[-1:] != [(mode, out)]:
+                outs.append((mode, out))
+            if mic:
+                mics.add((mode,) + mic)
+
+    for line in lines:
+        w = line.split()
+        if w[1] != "hal":
+            continue
+        what, a = w[2], w[3:]
+        new = (mode, out, mic)
+        if what == "mode":
+            new = (a[0], out, mic)
+        elif what == "open-out":
+            new = (mode, a[2], mic)
+        elif what == "patch-out":
+            new = (mode, a[1], mic)
+        elif what == "close-out":
+            new = (mode, None, mic)
+        elif what in ("open-in", "patch-in"):
+            new = (mode, out, (a[1], a[2]))
+        elif what == "close-in":
+            new = (mode, out, None)
+        if what in ("open-in", "open-out"):
+            streams.add((what,) + tuple(x for x in a if re.match("rate|mask|buffer|latency", x)))
+        if new != (mode, out, mic):
+            held(float(w[0]))
+            (mode, out, mic), since = new, float(w[0])
+    held(float(lines[-1].split()[0]))
+    return outs, mics, streams
+
+
+def hal_recorded(ph):
+    """the round recorded on the JP2601's real HAL: Tenrai asks the fake one for the same, and gets the same"""
+    def say(key, value):
+        subprocess.run(["pw-metadata", "-n", "tenrai", "0", key, value], env=ph.env,
+                       stdout=subprocess.DEVNULL, check=True)
+
+    def mic(name, role, seconds):
+        ph.spawn(name, "pacat", "-r", "--raw", "--property=media.role=" + role, "/dev/null")
+        time.sleep(seconds)
+        ph.kill(name)
+
+    ph.play("music", "media.role=music")
+    time.sleep(4)
+    mic("recorder", "music", 3)
+    for jack in ("headphone", "none"):
+        say("jack", jack)
+        time.sleep(3)
+    t = ph.play("app", "media.role=phone")
+    mic("app-mic", "phone", 5)
+    t.stop()
+    time.sleep(4)                            # as the round: the policy holds a call 2 s
+    say("call.route", "earpieceforcall")
+    say("call", "cellular")
+    time.sleep(4)
+    for route in ("ihfforcall", "bthfpforcall"):
+        say("call.route", route)
+        time.sleep(3)
+    say("call", "none")
+    time.sleep(3)
+    mic("recorder", "music", 3)
+    time.sleep(1)
+    with open(SRC + "/test/phone-sim/hal-jp2601.log", encoding="utf-8") as f:
+        real = round_of([s for s in f.read().splitlines() if s])
+    for what, there, here in zip(("outputs", "microphones", "streams"), real, round_of(ph.lines())):
+        if there != here:
+            raise Failed("%s: the phone %s; here %s" % (what, there, here))
+
+
+CASES = [start, hal_recorded, music, untagged, alarm, ringtone, headphones, headset, loud, unplug, call,
          call_user_pause, unplug_in_call,
          mic_after_call, voip, voip_speaker, android_call, bluetooth, bluetooth_button,
          bluetooth_ringtone, bluetooth_call, bluetooth_voip, usb, limit, keepalive, crash,
-         crash_in_call, crash_in_voip, ohmd_start, ohmd_android_music, ohmd_android_call]
+         crash_in_call, crash_in_voip, ohmd_start, ohmd_android_music, ohmd_android_call,
+         ohmd_android_call_bluetooth, ohmd_android_call_joined, ohmd_headphones, ohmd_voip_speaker]
 
 
 def main():

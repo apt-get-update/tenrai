@@ -12,6 +12,7 @@ MODE=$1
 [ "$MODE" = levels ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = sounds ] && WATCHDOG=${WATCHDOG:-60}
 [ "$MODE" = keepalive ] && WATCHDOG=${WATCHDOG:-220}
+[ "$MODE" = hal ] && { WATCHDOG=${WATCHDOG:-90}; export SIM_LOG=$HOME/tenrai-dl/hal.log; : > "$SIM_LOG"; REC=$HOME/tenrai-dl/halrec.so; }
 [ "$MODE" = voip ] && WATCHDOG=${WATCHDOG:-40}
 [ "$MODE" = voip ] && [ "$3" = bt ] && { BTTEST=1; WATCHDOG=${WATCHDOG:-70}; }
 mkdir -p spa/droid lib && cp libspa-droid.so spa/droid/ && cp libwireplumber-module-sailfish.so lib/
@@ -40,19 +41,22 @@ cleanup() {
   XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user start pulseaudio
   # ngfd hands its levels over only when it starts: give them back to PulseAudio.
   case $MODE in levels|sounds) XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart ngfd;; esac
-  { [ "$MODE" = bt ] || [ -n "$BTTEST" ]; } && { sleep 3; bt_reconnect; }
+  { [ "$MODE" = bt ] || [ -n "$BTTEST" ] || [ -n "$HEADSET" ]; } && { sleep 3; bt_reconnect; }
   echo "pulseaudio: $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active pulseaudio)"
 }
-trap cleanup EXIT INT TERM
+HEADSET=
+case $MODE in hal) busctl --system get-property org.bluez $D org.bluez.Device1 Connected 2>/dev/null | grep -q true && HEADSET=1 ;; esac
+trap cleanup EXIT
+trap "exit 1" INT TERM   # or it goes on after the cleanup
 # Masked until the end: an alarm starts the user session again, and with it PulseAudio.
 XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user mask --runtime pulseaudio
 XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop pulseaudio tenrai-wireplumber tenrai-pipewire; sleep 1
 # The AIDL HAL serves one client: restart it, as pulseaudio.service does.
 setprop ctl.stop vendor.audio-hal-aidl; setprop ctl.start vendor.audio-hal-aidl; sleep 1
-( sleep ${WATCHDOG:-30}; echo "watchdog: stop"; kill $$ ) & WD=$!
-PIPEWIRE_DEBUG=3 pipewire > pw.log 2>&1 & PW=$!
+( sleep ${WATCHDOG:-30} > /dev/null 2>&1; echo "watchdog: stop"; kill $$ ) & WD=$!
+PIPEWIRE_DEBUG=3 LD_PRELOAD=$REC pipewire > pw.log 2>&1 & PW=$!
 sleep 1.5
-WIREPLUMBER_DEBUG=2,m-sailfish:5,s-tenrai:4 wireplumber ${WP_PROFILE:+-p $WP_PROFILE} > wp.log 2>&1 & WP=$!
+WIREPLUMBER_DEBUG=2,m-sailfish:5,s-tenrai:4 LD_PRELOAD=$REC wireplumber ${WP_PROFILE:+-p $WP_PROFILE} > wp.log 2>&1 & WP=$!
 sleep 2.5
 if [ "$1" = bt ]; then
 	# The A2DP link moves to PipeWire; then PipeWire sets the volume and we read it back from bluez.
@@ -165,6 +169,25 @@ elif [ "$1" = voip ]; then
 		grep -E "voice communication|audio source" pw.log | tail -4
 		grep -E "tenrai: |policy: |pausing|playing" wp.log | sed 's/.*\] //' | tail -12
 	fi
+elif [ "$1" = hal ]; then
+	# Silent (zeros), for phone-sim/halrec.sh: every mode and route a phone call,
+	# an app's call and the jack ask for, set through the policy's own metadata.
+	step() { sleep 1; echo "$(cut -d' ' -f1 /proc/uptime)0 step $1" >> "$SIM_LOG"; }
+	say() { pw-metadata -n tenrai 0 "$1" "$2" > /dev/null; }
+	z() { exec pw-cat --raw --format s16 --rate 48000 --channels "$2" -P "{ media.role = \"$1\" }" "$3" - ; }
+	mic() { z Multimedia 1 -r > /dev/null & R=$!; sleep 3; kill $R; }
+	step music; z Multimedia 2 -p < /dev/zero & CAT=$!
+	sleep 4; step microphone; mic
+	step headphones; say jack headphone; sleep 3; say jack none; sleep 2
+	step app-call; z Communication 1 -p < /dev/zero & A=$!
+	z Communication 1 -r > /dev/null & R=$!
+	sleep 5; kill $A $R; sleep 3
+	step phone-call; say call.route earpieceforcall; say call cellular; sleep 4
+	step phone-call-speaker; say call.route ihfforcall; sleep 3
+	step phone-call-bluetooth; say call.route bthfpforcall; sleep 3
+	step phone-call-over; say call none; sleep 3
+	step microphone-again; mic
+	step quiet; kill $CAT; sleep 7
 elif [ "$1" = route ]; then
 	# Silent: ohmd's routes land on the droid card (profile, active routes); with CALL=1
 	# a phone call within 60 s should move them to the earpiece and back; with JACK=1

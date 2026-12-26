@@ -3,9 +3,10 @@
  * It stands in for Android's libhardware (hw_get_module_by_class) and the
  * audio HAL behind it, so the shipped libspa-droid.so runs as it is, with
  * Jolla's droid-util in it. Unlike spa-droid's own tests/hal-stub.c, which
- * replaces droid-util, the cut is at the HAL itself. What it proves is what
- * Tenrai asks of the HAL and how loud the sound is that reaches it; nothing
- * about the real HAL.
+ * replaces droid-util, the cut is at the HAL itself. It proves what Tenrai
+ * asks of the HAL and how loud the sound is that reaches it. Its buffers,
+ * answers and delays are the JP2601's, as recorded (halrec.sh); what the
+ * chip then does with the sound is not here.
  *
  * Every request is one line in $SIM_LOG. Streams run at real speed, and the
  * peak level of an output is logged whenever it moves ("level").
@@ -32,66 +33,33 @@
 #include <hardware/audio.h>
 #include <hardware/hardware.h>
 
-#define FRAMES 1024          /* a HAL buffer: 21 ms at 48 kHz */
+#include "haltrace.h"
+
+/* As the JP2601's HAL answers (test/phone-sim/hal-jp2601.log, made by halrec.sh):
+ * its buffers, and how long it takes over what is slow. */
+#define FRAMES 1024          /* out, latency 42 ms */
+#define IN_FRAMES 960
+#define CALL_MS 190          /* into a phone call */
+#define CALL_END_MS 320
+#define COMM_MS 15           /* into and out of an app's call */
+#define ROUTE_MS 120         /* a running output to another device */
+#define CALL_ROUTE_MS 260
+#define SCO_OPEN_MS 190
+#define OPEN_MS 7
+#define STANDBY_MS 40        /* a microphone that ran */
+#define CLOSE_MS 50          /* an output that ran */
 #define MIC_LEVEL 8192       /* what the microphone hears: a square wave */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static audio_mode_t mode;
 static unsigned call_epoch;  /* counts the calls, see in_read */
 
-static void note(const char *fmt, ...)
+/* The HAL's own time; its other calls wait too, as there. */
+static void busy(unsigned ms)
 {
-	const char *path = getenv("SIM_LOG");
-	struct timespec ts;
-	char line[512];
-	va_list ap;
-	int n, fd;
+	struct timespec t = { ms / 1000, ms % 1000 * 1000000L };
 
-	if (!path)
-		return;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	n = snprintf(line, sizeof(line), "%ld.%03ld hal ", (long) ts.tv_sec, ts.tv_nsec / 1000000);
-	va_start(ap, fmt);
-	n += vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
-	va_end(ap);
-	if (n > (int) sizeof(line) - 2)
-		n = sizeof(line) - 2;
-	line[n++] = '\n';
-	/* One write, so the lines of two processes do not mix. */
-	if ((fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC)) >= 0) {
-		if (write(fd, line, n) < 0)
-			perror("halsim");
-		close(fd);
-	}
-}
-
-static const char *device_name(audio_devices_t d)
-{
-	static __thread char hex[16];
-
-	switch ((uint32_t) d) {
-	case AUDIO_DEVICE_OUT_EARPIECE: return "earpiece";
-	case AUDIO_DEVICE_OUT_SPEAKER: return "speaker";
-	case AUDIO_DEVICE_OUT_WIRED_HEADSET: return "headset";
-	case AUDIO_DEVICE_OUT_WIRED_HEADPHONE: return "headphone";
-	case AUDIO_DEVICE_OUT_BLUETOOTH_SCO:
-	case AUDIO_DEVICE_OUT_BLUETOOTH_SCO_HEADSET: return "sco";
-	case AUDIO_DEVICE_OUT_TELEPHONY_TX: return "telephony-tx";
-	case AUDIO_DEVICE_IN_BUILTIN_MIC: return "mic";
-	case AUDIO_DEVICE_IN_WIRED_HEADSET: return "headset-mic";
-	case AUDIO_DEVICE_IN_BLUETOOTH_SCO_HEADSET: return "sco-mic";
-	case AUDIO_DEVICE_IN_VOICE_CALL: return "voice-call";
-	}
-	snprintf(hex, sizeof(hex), "%#x", (unsigned) d);
-	return hex;
-}
-
-static const char *port_name(uint32_t flags)
-{
-	return flags & AUDIO_OUTPUT_FLAG_PRIMARY ? "primary" :
-		flags & AUDIO_OUTPUT_FLAG_FAST ? "fast" :
-		flags & AUDIO_OUTPUT_FLAG_VOIP_RX ? "voip" :
-		flags & AUDIO_OUTPUT_FLAG_INCALL_MUSIC ? "uplink" : "other";
+	nanosleep(&t, NULL);
 }
 
 /* --- streams --- */
@@ -135,7 +103,7 @@ struct in {
 static uint32_t out_rate(const struct audio_stream *s) { return ((const struct out *) s)->rate; }
 static uint32_t in_rate(const struct audio_stream *s) { return ((const struct in *) s)->rate; }
 static size_t out_size(const struct audio_stream *s) { return FRAMES * 2 * ((const struct out *) s)->channels; }
-static size_t in_size(const struct audio_stream *s) { return FRAMES * 2 * ((const struct in *) s)->channels; }
+static size_t in_size(const struct audio_stream *s) { return IN_FRAMES * 2 * ((const struct in *) s)->channels; }
 static audio_channel_mask_t out_mask(const struct audio_stream *s) { return ((const struct out *) s)->mask; }
 static audio_channel_mask_t in_mask(const struct audio_stream *s) { return ((const struct in *) s)->mask; }
 static audio_format_t s16(const struct audio_stream *s) { (void) s; return AUDIO_FORMAT_PCM_16_BIT; }
@@ -155,7 +123,15 @@ static void set_level(struct out *o, double db)
 }
 
 static int out_standby(struct audio_stream *s) { set_level((struct out *) s, -120.0); return 0; }
-static int in_standby(struct audio_stream *s) { (void) s; return 0; }
+static int in_standby(struct audio_stream *s)
+{
+	struct in *n = (struct in *) s;
+
+	if (n->pace.next.tv_sec)
+		busy(STANDBY_MS);
+	n->pace.next.tv_sec = 0;
+	return 0;
+}
 
 static ssize_t out_write(struct audio_stream_out *s, const void *buf, size_t bytes)
 {
@@ -208,14 +184,18 @@ static int voice_volume(struct audio_hw_device *d, float v)
 
 static int set_mode(struct audio_hw_device *d, audio_mode_t m)
 {
+	audio_mode_t was;
+
 	(void) d;
 	pthread_mutex_lock(&lock);
+	was = mode;
 	if (m == AUDIO_MODE_IN_CALL && mode != m)
 		call_epoch++;
 	mode = m;
 	pthread_mutex_unlock(&lock);
-	note("mode %s", m == AUDIO_MODE_NORMAL ? "normal" : m == AUDIO_MODE_IN_CALL ? "call" :
-			m == AUDIO_MODE_IN_COMMUNICATION ? "communication" : "other");
+	if (m != was)
+		busy(m == AUDIO_MODE_IN_CALL ? CALL_MS : was == AUDIO_MODE_IN_CALL ? CALL_END_MS : COMM_MS);
+	note("mode %s", mode_name(m));
 	return 0;
 }
 
@@ -223,6 +203,8 @@ static int mic_mute(struct audio_hw_device *d, bool on) { (void) d; note("mic-mu
 static int get_mic_mute(const struct audio_hw_device *d, bool *on) { (void) d; *on = false; return 0; }
 static int params(struct audio_hw_device *d, const char *kv) { (void) d; note("param %s", kv); return 0; }
 static char *get_params(const struct audio_hw_device *d, const char *k) { (void) d; (void) k; return strdup(""); }
+
+static audio_devices_t routed[64];   /* where each output goes */
 
 static int open_out(struct audio_hw_device *d, audio_io_handle_t handle, audio_devices_t dev,
 		audio_output_flags_t flags, struct audio_config *c, struct audio_stream_out **res,
@@ -238,6 +220,7 @@ static int open_out(struct audio_hw_device *d, audio_io_handle_t handle, audio_d
 	o->mask = c->channel_mask;
 	o->channels = audio_channel_count_from_out_mask(c->channel_mask);
 	o->level = -120.0;
+	routed[handle % 64] = dev;
 	o->s.common.get_sample_rate = out_rate;
 	o->s.common.get_buffer_size = out_size;
 	o->s.common.get_channels = out_mask;
@@ -249,13 +232,17 @@ static int open_out(struct audio_hw_device *d, audio_io_handle_t handle, audio_d
 	o->s.set_volume = out_volume;
 	o->s.write = out_write;
 	*res = &o->s;
-	note("open-out %d %s %s", o->id, port_name(flags), device_name(dev));
+	busy(device_name(dev)[0] == 's' && device_name(dev)[1] == 'c' ? SCO_OPEN_MS : OPEN_MS);
+	note("open-out %d %s %s rate=%u mask=%#x buffer=%zu latency=%u", o->id, port_name(flags),
+			device_name(dev), o->rate, (unsigned) o->mask, out_size(&o->s.common), out_latency(&o->s));
 	return 0;
 }
 
 static void close_out(struct audio_hw_device *d, struct audio_stream_out *s)
 {
 	(void) d;
+	if (((struct out *) s)->pace.next.tv_sec)
+		busy(CLOSE_MS);
 	note("close-out %d", ((struct out *) s)->id);
 	free(s);
 }
@@ -285,7 +272,9 @@ static int open_in(struct audio_hw_device *d, audio_io_handle_t handle, audio_de
 	n->s.common.get_parameters = no_params;
 	n->s.read = in_read;
 	*res = &n->s;
-	note("open-in %d %s source=%d", n->id, device_name(dev), (int) source);
+	busy(OPEN_MS);
+	note("open-in %d %s source=%d rate=%u mask=%#x buffer=%zu", n->id, device_name(dev), (int) source,
+			n->rate, (unsigned) n->mask, in_size(&n->s.common));
 	return 0;
 }
 
@@ -305,8 +294,12 @@ static int patch(struct audio_hw_device *d, unsigned ns, const struct audio_port
 	if (ns != 1 || nk != 1)
 		return -EINVAL;
 	*handle = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
-	if (src->type == AUDIO_PORT_TYPE_MIX)
+	if (src->type == AUDIO_PORT_TYPE_MIX) {
+		if (routed[src->ext.mix.handle % 64] != snk->ext.device.type)
+			busy(mode == AUDIO_MODE_IN_CALL ? CALL_ROUTE_MS : ROUTE_MS);
+		routed[src->ext.mix.handle % 64] = snk->ext.device.type;
 		note("patch-out %d %s", src->ext.mix.handle, device_name(snk->ext.device.type));
+	}
 	else
 		note("patch-in %d %s source=%d", snk->ext.mix.handle,
 				device_name(src->ext.device.type), (int) snk->ext.mix.usecase.source);
@@ -318,7 +311,7 @@ static int unpatch(struct audio_hw_device *d, audio_patch_handle_t h) { (void) d
 static int device_close(struct hw_device_t *d) { (void) d; note("close"); return 0; }
 
 static struct audio_hw_device device = {
-	.common = { .tag = HARDWARE_DEVICE_TAG, .version = AUDIO_DEVICE_API_VERSION_3_2,
+	.common = { .tag = HARDWARE_DEVICE_TAG, .version = AUDIO_DEVICE_API_VERSION_2_0,
 		.close = device_close },
 	.init_check = ok,
 	.set_voice_volume = voice_volume,
