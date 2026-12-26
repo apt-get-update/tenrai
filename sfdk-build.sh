@@ -1,21 +1,22 @@
 #!/bin/sh
-# Builds the PipeWire RPMs with sfdk into pipewire/RPMS (fdk-aac's RPMs must be
-# there first: they are build requires). sfdk builds in place and skips %prep,
+# sfdk-build.sh pipewire|wireplumber: builds its RPMs with sfdk into <it>/RPMS (the RPMs
+# it needs to build must be there first: see make deps). sfdk builds in place and skips %prep,
 # so the build runs in .work/, a copy of upstream/ with the spec's Patch lines
 # applied (-p1, as %autosetup -p1 does): the submodule stays clean.
 #   SFDK     sfdk command (default sfdk, or ~/SailfishOS/bin/sfdk)
 #   TARGET   sfdk target (default: the newest aarch64 one)
 set -eu
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/$1"
 D=$PWD
+SPEC=rpm/$1.spec
 W=$D/.work
 SFDK=${SFDK:-$(command -v sfdk || echo "$HOME/SailfishOS/bin/sfdk")}
 
 rm -rf "$W"
 mkdir -p "$W/upstream" "$W/rpm"
 git -C upstream archive HEAD | tar -x -C "$W/upstream"
-cp rpm/pipewire.spec "$W/rpm/"
-for p in $(sed -n 's/^Patch[0-9]*:[[:space:]]*//p' rpm/pipewire.spec); do
+cp "$SPEC" "$W/rpm/"
+for p in $(sed -n 's/^Patch[0-9]*:[[:space:]]*//p' "$SPEC"); do
 	cp "rpm/$p" "$W/rpm/"
 	patch -s -p1 -d "$W/upstream" < "rpm/$p"
 	echo "patched: $p"

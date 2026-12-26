@@ -82,6 +82,11 @@ class Phone:
         scripts = self.dir + "/data/wireplumber/scripts/"
         shutil.copy(SRC + "/droid/wireplumber/droid.lua", scripts + "monitors/")
         shutil.copy(SRC + "/sailfish/policy.lua", scripts + "tenrai/")
+        # WirePlumber's scripts with our package's patch, over the PC's own
+        for d in ("lib", "linking"):
+            shutil.copytree(SRC + "/wireplumber/upstream/src/scripts/" + d, scripts + d)
+        for name in sorted(glob.glob(SRC + "/wireplumber/rpm/*.patch")):
+            subprocess.run(["patch", "-s", "-p3", "-d", scripts, "-i", name], check=True)
         shutil.copy(BUILD + "/droid" + VARIANT + "/libspa-droid.so", self.dir + "/spa/droid/")
         with open(self.log, "w", encoding="utf-8"):
             pass
@@ -920,7 +925,7 @@ def ohmd_android_music(ph):
 def android_call_from_silence(ph):
     """The bridge's order: the call's grant, the microphone, the caller's voice."""
     ph.sim("Android", "call", True)
-    ph.expect("android voice granted 5")
+    ph.expect("android voice granted 1")
     android_mic(ph)
     try:
         ph.expect("android sound granted 1", timeout=3)
@@ -1096,8 +1101,9 @@ def main():
         sys.modules["sim"] = sys.modules[__name__]
         sys.path.insert(0, "/app")
         cases = importlib.import_module("cases").CASES
-    elif QCOM:
-        cases = CASES + [call_modem]
+    else:                                    # and the real apps' (apps.py)
+        sys.modules["sim"] = sys.modules[__name__]
+        cases = CASES + [call_modem] * QCOM + importlib.import_module("apps").APP_CASES
     if "-l" in args:
         for c in cases:
             print("%-20s %s" % (c.__name__, c.__doc__))

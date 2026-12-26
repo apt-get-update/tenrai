@@ -31,9 +31,9 @@ SFDK_BUILD = $(SFDK) -c target="$(SFDK_TARGET)" -c no-fix-version -c search-outp
 deps:
 	cd fdk-aac && $(SFDK_BUILD) -c output-dir="$(CURDIR)/fdk-aac/RPMS" build
 	mkdir -p pipewire/RPMS && cp fdk-aac/RPMS/fdk-aac-free-*.rpm pipewire/RPMS/
-	SFDK="$(SFDK)" TARGET="$(SFDK_TARGET)" pipewire/build.sh
+	SFDK="$(SFDK)" TARGET="$(SFDK_TARGET)" ./sfdk-build.sh pipewire
 	mkdir -p wireplumber/RPMS && cp pipewire/RPMS/pipewire-*.rpm wireplumber/RPMS/
-	cd wireplumber && $(SFDK_BUILD) -c output-dir="$(CURDIR)/wireplumber/RPMS" build
+	SFDK="$(SFDK)" TARGET="$(SFDK_TARGET)" ./sfdk-build.sh wireplumber
 
 # The README pictures. PNG, not SVG: a browser that forces a dark theme inverts SVG boxes.
 # mmdc's puppeteer needs a Chromium: CHROME=/path/to/it when neither name is on PATH.
@@ -52,8 +52,9 @@ phone: package
 
 # PipeWire, WirePlumber and fdk-aac first, when PHONE lacks them or has older ones (pkcon finds
 # their libraries in the repos); then Tenrai, --force: its version stays the same between builds.
-DEPS = pipewire/RPMS/fdk-aac-free-[0-9]*.aarch64.rpm pipewire/RPMS/pipewire-[0-9]*.aarch64.rpm \
-	wireplumber/RPMS/wireplumber-[0-9]*.aarch64.rpm
+newest = $(shell ls -v $(1)-[0-9]*.aarch64.rpm 2>/dev/null | tail -1)
+DEPS = $(call newest,pipewire/RPMS/fdk-aac-free) $(call newest,pipewire/RPMS/pipewire) \
+	$(call newest,wireplumber/RPMS/wireplumber)
 phone-install: package
 	@rpm=$$(ls -t RPMS/tenrai-*.aarch64.rpm | head -1) && [ -n "$$rpm" ] && \
 	files=$$(for f in $(DEPS) $$rpm; do printf ' %s' "$${f##*/}"; done) && \

@@ -100,14 +100,16 @@ class Bridge:
     """App Support's sound bridge, as its log shows it (17/12/2026, 1.11.0).
 
     A resource set of class player for what Android plays. A call (Android's
-    mode 3) tears it down and takes one of class aliencall, sound and
-    microphone; the caller's voice is one more Android sound, so it asks for
-    player again. Only what ohmd grants may be played: it is noted.
+    mode 3) tears it down and takes one of class aliencall; the caller's voice
+    is one more Android sound, so it asks for player again. Both ask for the
+    sound alone: the process runs with "-m output" (its cmdline, both phones),
+    the microphone is another one's. Only what ohmd grants may be played: it is
+    noted.
     """
     MANAGER = ("org.maemo.resource.manager", "/org/maemo/resource/manager",
                "org.maemo.resource.manager")
     REGISTER, UNREGISTER, ACQUIRE, RELEASE, STATUS = 0, 1, 3, 4, 9    # libresource's res-msg.h
-    PLAYBACK, RECORDING = 1, 4
+    PLAYBACK = 1
 
     def __init__(self, bus):
         self.bus, self.count, self.sets = bus, 0, {}
@@ -153,7 +155,7 @@ class Bridge:
     def call(self, on):
         self.drop("sound")
         if on:
-            self.take("voice", "aliencall", self.PLAYBACK | self.RECORDING)
+            self.take("voice", "aliencall", self.PLAYBACK)
             self.take("sound", "player", self.PLAYBACK)
         else:
             self.drop("voice")

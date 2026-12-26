@@ -1,0 +1,38 @@
+Keep the priority role link local.
+
+`pmrl` was a global of the shared Lua state: after the link was removed the
+global still held it, so the link lived on, and a call moved to another sink
+played on both. Seen with xmatic on the Jolla Phone (Tenrai's test
+xmatic_one_output). Not upstream yet.
+
+--- a/src/scripts/lib/linking-utils.lua
++++ b/src/scripts/lib/linking-utils.lua
+@@ -51,7 +51,7 @@
+   local lprops = link.properties
+   local lmc = lprops ["target.media.class"]
+ 
+-  pmrl = lutils.getPriorityMediaRoleLink (lmc)
++  local pmrl = lutils.getPriorityMediaRoleLink (lmc)
+ 
+   -- only proceed if the link happens to be priority one.
+   if pmrl ~= link then
+@@ -100,7 +100,7 @@
+     return
+   end
+ 
+-  pmrl = lutils.getPriorityMediaRoleLink (mc)
++  local pmrl = lutils.getPriorityMediaRoleLink (mc)
+ 
+   if getprio (link) > getprio (pmrl) or
+       (getprio (link) == getprio (pmrl) and getplugged (link) >= getplugged (pmrl)) then
+--- a/src/scripts/linking/rescan-media-role-links.lua
++++ b/src/scripts/linking/rescan-media-role-links.lua
+@@ -106,7 +106,7 @@
+         local pending_activations = 0
+         local mc = si_props ["target.media.class"]
+         local pmrl_active = nil
+-        pmrl = lutils.getPriorityMediaRoleLink(mc)
++        local pmrl = lutils.getPriorityMediaRoleLink(mc)
+ 
+         log:debug("Rescanning media role links...")
+ 

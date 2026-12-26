@@ -449,7 +449,11 @@ function readAppRoutes (dev)
   for p in dev:iterate_params ("Route") do
     local route = cutils.parseParam (p, "Route")
     local name = route and route.save and route.name
-    if name and name:find ("^output%-") and name ~= lastOut and name ~= appOut then
+    if name == EARPIECE and lastOut ~= EARPIECE then
+      -- "Speaker off": xmatic sets it in every call, a headset on or not.
+      -- Where the call is then, callRoutes knows.
+      appOut, changed = nil, true
+    elseif name and name:find ("^output%-") and name ~= lastOut and name ~= appOut then
       appOut, changed = name, true
     elseif name and name:find ("^input%-") and name ~= lastMic and name ~= appMic then
       appMic, changed = name, true
@@ -547,6 +551,59 @@ SimpleEventHook {
     event:set_data ("target", nil)
     log:info (si, "tenrai: " .. tostring (props ["node.name"]) ..
         " pinned to droid-sink, through the media loopback")
+  end
+}:register ()
+
+-- WirePlumber corks the lower roles by the links to the role loopbacks. A call
+-- app that picks its own sink (xmatic: droid-fast-sink) has no such link, and
+-- media goes on under the caller: cork for it, as the Communication loopback
+-- would (40-tenrai.conf: priority 50, cork).
+CALL_PRIORITY = 50
+corked = false
+
+function callBeside (gone)
+  for l in om ("session-item"):iterate { type = "SiLink" } do
+    local p = l.properties
+    if l ~= gone and CALL_ROLES [p ["media.role"]] and p ["target.media.class"] == "Audio/Sink" and
+        not cutils.parseBool (p ["is.role.policy.link"]) then
+      return true
+    end
+  end
+  return false
+end
+
+SimpleEventHook {
+  name = "tenrai/cork-beside",
+  after = "linking/rescan-media-role-links",
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "c", "session-item-added", "session-item-removed" },
+      Constraint { "event.session-item.interface", "=", "link" },
+    },
+  },
+  execute = function (event)
+    local gone = event:get_properties () ["event.type"] == "session-item-removed" and event:get_subject () or nil
+    local beside = callBeside (gone)
+    if not beside and not corked then
+      return
+    end
+    corked = beside
+    local first = lutils.getPriorityMediaRoleLink ("Audio/Sink")
+    for l in om ("session-item"):iterate { type = "SiLink",
+        Constraint { "is.role.policy.link", "=", true },
+        Constraint { "target.media.class", "=", "Audio/Sink" } } do
+      local active = (l:get_active_features () & Feature.SessionItem.ACTIVE) ~= 0
+      local prio = tonumber (l.properties ["policy.role-based.priority"]) or 0
+      if l ~= gone and beside and active and prio < CALL_PRIORITY then
+        l:deactivate (Feature.SessionItem.ACTIVE)
+      elseif l ~= gone and not beside and not active and (l == first or lutils.getAction (first, l) ~= "cork") then
+        l:activate (Feature.SessionItem.ACTIVE, function (_, e)
+          if e then
+            log:warning (l, "tenrai: media does not come back after the call: " .. tostring (e))
+          end
+        end)
+      end
+    end
   end
 }:register ()
 

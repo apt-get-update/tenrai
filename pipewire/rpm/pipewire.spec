@@ -6,7 +6,7 @@ License:    MIT and LGPLv2+
 URL:        https://pipewire.org
 Source0:    %{name}-%{version}.tar.bz2
 # CVE-2026-14330: bound alloca sizes (upstream ed2c0ad4, by hand). sfdk skips
-# the prep section: ../build.sh applies the Patch lines to a copy of upstream/.
+# the prep section: ../../sfdk-build.sh applies the Patch lines to a copy of upstream/.
 Patch0:     0001-CVE-2026-14330-bound-alloca-sizes.patch
 BuildRequires: meson >= 0.61.1
 BuildRequires: ninja

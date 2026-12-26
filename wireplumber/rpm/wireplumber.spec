@@ -1,10 +1,13 @@
 Name:       wireplumber
 Summary:    Session manager for PipeWire, built for Sailfish OS (Tenrai)
 Version:    0.5.19
-Release:    1
+Release:    2
 License:    MIT
 URL:        https://pipewire.pages.freedesktop.org/wireplumber/
 Source0:    %{name}-%{version}.tar.bz2
+# A call moved to another output played on both (our fix, not upstream yet).
+# sfdk skips the prep section: ../../sfdk-build.sh applies it.
+Patch0:     0001-role-link-local.patch
 BuildRequires: meson >= 0.59.0
 BuildRequires: ninja
 BuildRequires: gcc-c++
@@ -27,7 +30,7 @@ Requires:   %{name} = %{version}-%{release}
 Headers and pkg-config files for building against WirePlumber.
 
 %prep
-%autosetup -n %{name}-%{version}/upstream
+%autosetup -p1 -n %{name}-%{version}/upstream
 
 %build
 # No systemd units (Sailfish's systemd is 238; Tenrai starts it by hand while testing).

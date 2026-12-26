@@ -96,4 +96,4 @@ Tenrai's own code is under the WTFPL (`LICENSE`). These parts keep their own lic
 * `droid/pulseaudio-modules-droid/`: Jolla's droid code (LGPL-2.1), built into the plugin: see `droid/spa-droid/NOTICE`.
 * `droid/android-headers/`, `droid/android-headers-11/`: AOSP 16 and 11 headers (Apache-2.0).
 * `test/phone-sim/root/vendor/`, `test/phone-sim/root-xqbt52/vendor/`: the phones' audio policy files for the tests: see the `NOTICE` beside each.
-* `pipewire/`, `wireplumber/`, `fdk-aac/`: the upstream sources (submodules), under their own licences.
+* `pipewire/`, `wireplumber/`, `fdk-aac/`: the upstream sources (submodules), under their own licences; our patches in `*/rpm/*.patch`.

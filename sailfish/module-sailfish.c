@@ -462,10 +462,21 @@ set_node_gain (WpSailfishPlugin *self, guint32 id, gdouble gain)
     wp_notice_object (self, "volume not set on node %u", id);
 }
 
+static guint32 node_id_by_name (WpSailfishPlugin *self, const gchar *name);
+
+#define FAST_SINK "droid-fast-sink"
+#define MEDIA_LOOPBACK "input.loopback.sink.role.multimedia"
+
 static void
 set_sink_gain (WpSailfishPlugin *self, gdouble gain)
 {
   set_node_gain (self, self->step_node, gain);
+  /* The caller may play past the call's loopback: on the low-latency sink
+   * (xmatic), or as media (an Android call, Rustrx's classic calls). */
+  if (voip_mode (self) && !self->sink_bt) {
+    set_node_gain (self, node_id_by_name (self, FAST_SINK), gain);
+    set_node_gain (self, node_id_by_name (self, MEDIA_LOOPBACK), gain);
+  }
 }
 
 /* A node's bound id by its node.name, 0 if it isn't there (yet). */
@@ -477,7 +488,6 @@ node_id_by_name (WpSailfishPlugin *self, const gchar *name)
   return node ? wp_proxy_get_bound_id (WP_PROXY (node)) : 0;
 }
 
-#define MEDIA_LOOPBACK "input.loopback.sink.role.multimedia"
 #define CALL_LOOPBACK "input.loopback.sink.role.communication"
 
 /* A node at full volume, unless it already is. */

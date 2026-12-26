@@ -8,6 +8,7 @@
  * the end of playback, the audio source that a call takes away and never
  * gives back. Those are what is checked here.
  */
+#define _GNU_SOURCE             /* as droid-pcm.c, which comes in below */
 #include <dirent.h>
 #include <fcntl.h>
 #include <math.h>

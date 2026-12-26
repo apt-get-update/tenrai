@@ -17,6 +17,7 @@
  * used (api.droid.pcm or api.droid.pcm.source).
  */
 
+#define _GNU_SOURCE             /* the recursive mutex */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -73,7 +74,7 @@
 static struct {
 	pthread_mutex_t lock;
 	struct { const char *mix_port; struct impl *node; } e[MAX_REG];
-} registry = { .lock = PTHREAD_MUTEX_INITIALIZER };
+} registry = { .lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP };  /* route_beside() */
 
 struct impl;
 static void registry_add(struct impl *this);
@@ -1071,6 +1072,62 @@ static void reset_counters(struct impl *this)
 	hal_failed_set(this, false);
 }
 
+/* Where the primary node is told to play, open or not. The nodes beside it
+ * (fast, voip) get no route of their own. */
+static dm_config_port *primary_dev(struct impl *this)
+{
+	dm_config_port *dev = NULL;
+	unsigned i;
+
+	pthread_mutex_lock(&registry.lock);
+	for (i = 0; i < MAX_REG; i++)
+		if (registry.e[i].node && spa_streq(registry.e[i].mix_port, "primary output") &&
+		    registry.e[i].node->wanted_route[0])
+			dev = port_by_route_name(this, registry.e[i].node->wanted_route);
+	pthread_mutex_unlock(&registry.lock);
+	return dev;
+}
+
+/* A primary output opened for a moment: it patches every open output to dev. */
+static void route_by_primary(struct impl *this, dm_config_port *dev)
+{
+	dm_config_port *pmix = dm_config_find_mix_port(this->hw->enabled_module, "primary output");
+	pa_sample_spec hspec = { .format = PA_SAMPLE_S16LE, .rate = 48000, .channels = 2 };
+	pa_channel_map hmap;
+	pa_droid_stream *holder;
+
+	pa_channel_map_init_stereo(&hmap);
+	holder = pmix ? pa_droid_open_output_stream(this->hw, &hspec, &hmap, pmix, dev) : NULL;
+	if (holder) {
+		DIAG(this, "no primary open - routed via a brief primary open to %s", dev->name);
+		pa_droid_stream_unref(holder);
+	} else {
+		spa_log_warn(this->log, NAME " no primary stream to route this "
+				"output - it may stay silent");
+	}
+}
+
+/* The primary node is closed (suspended), but an output beside it plays on, as
+ * a call app's on the fast one: the new route is for that one too. */
+static void route_beside(struct impl *this, const char *route)
+{
+	unsigned i;
+
+	pthread_mutex_lock(&registry.lock);
+	for (i = 0; i < MAX_REG; i++) {
+		struct impl *n = registry.e[i].node;
+		dm_config_port *dev;
+
+		if (!n || n == this || n->capture || !n->stream || !n->hw ||
+		    pa_droid_hw_primary_output_stream(n->hw))
+			continue;
+		if ((dev = port_by_route_name(n, route)) && usb_route_ready(dev))
+			route_by_primary(n, dev);
+		break;      /* it patched them all */
+	}
+	pthread_mutex_unlock(&registry.lock);
+}
+
 /* The output half of hal_open(), which the input half has had to itself since
  * hal_open_input(). Same shape: work out the device, tell the HAL what it
  * needs before the stream exists, open, then check what came back. */
@@ -1092,6 +1149,14 @@ static int hal_open_output(struct impl *this)
 	dev = this->wanted_route[0] ? port_by_route_name(this, this->wanted_route) : NULL;
 	if (!dev && this->wanted_port[0])
 		dev = dm_config_find_port(this->hw->enabled_module, this->wanted_port);
+	/* Beside the primary output: open where that one plays. The open below
+	 * re-routes an open primary to this dev (droid-util.c), and the default
+	 * output would take a call from the ear to the loudspeaker. */
+	if (!dev && mix && !spa_streq(mix->name, "primary output")) {
+		dev = primary_dev(this);
+		if (dev && dm_config_find_device_port(mix, dev->type) != dev)
+			dev = NULL;
+	}
 	/* A USB port only after the HAL has been told about the card. */
 	if (dev && !usb_route_ready(dev)) {
 		DIAG(this, "\"%s\" waits for the USB card - opening on the default output",
@@ -1161,31 +1226,11 @@ static int hal_open_output(struct impl *this)
 	 * call - therefore gets no patch and is silent. Open a primary just
 	 * long enough to create the patches, then close it: closing an output
 	 * does not release another stream's patch, so this one stays routed.
-	 * The primary mix port allows one open, so it must not be held.
-	 * Known inherited side effect: the vendored open re-routes an already-
-	 * open PRIMARY to this open's dev (Speaker fallback for a non-primary
-	 * node), yanking Earpiece/BT SCO to Speaker. */
+	 * The primary mix port allows one open, so it must not be held. */
 	if (!pa_droid_stream_is_primary(this->stream)) {
 		DIAG(this, "not the primary stream - the primary one does the routing");
-		if (!pa_droid_hw_primary_output_stream(this->hw)) {
-			dm_config_port *pmix = dm_config_find_mix_port(
-					this->hw->enabled_module, "primary output");
-			pa_sample_spec hspec = {
-				.format = PA_SAMPLE_S16LE, .rate = 48000, .channels = 2 };
-			pa_channel_map hmap;
-			pa_droid_stream *holder;
-			pa_channel_map_init_stereo(&hmap);
-			holder = pmix ? pa_droid_open_output_stream(
-					this->hw, &hspec, &hmap, pmix, dev) : NULL;
-			if (holder) {
-				DIAG(this, "no primary open - routed via a brief primary open to %s",
-						dev->name);
-				pa_droid_stream_unref(holder);
-			} else {
-				spa_log_warn(this->log, NAME " no primary stream to route this "
-						"output - it may stay silent");
-			}
-		}
+		if (!pa_droid_hw_primary_output_stream(this->hw))
+			route_by_primary(this, dev);
 	}
 	else if (pa_droid_stream_set_route(this->stream, dev) < 0)
 		spa_log_warn(this->log, NAME " routing to \"%s\" failed", dev->name);
@@ -2743,6 +2788,8 @@ static int apply_route_to_hal(struct impl *this, const char *route)
 
 	if (!this->stream) {
 		spa_log_info(this->log, NAME " route \"%s\" remembered (HAL still closed)", dev->name);
+		if (!this->capture)
+			route_beside(this, route);
 		return 0;
 	}
 	if (!usb_route_ready(dev)) {
@@ -3156,7 +3203,7 @@ int droid_node_set_route(const char *mix_port, const char *route);
 
 /* The lock stays held while the route is applied: impl_clear() takes it in
  * registry_remove() before the node is freed, so the node cannot go meanwhile.
- * apply_route() never touches the registry. */
+ * apply_route() may take it again, in route_beside(): the lock is recursive. */
 int droid_node_set_route(const char *mix_port, const char *route)
 {
 	int res = -ENOENT;
