@@ -1,0 +1,21 @@
+#!/bin/sh
+# Tenrai: tells when a system update put Jolla's sound policy back over a patched one.
+# With Jolla's own, an Android call that starts from silence has no voice from the other
+# side (test/phone-sim, case ohmd_android_call). Only a phone that had a patched
+# policy-settings-common is told, once for each version. Run by tenrai-policy.service.
+seen=${XDG_STATE_HOME:-$HOME/.local/state}/tenrai/policy
+release=$(rpm -q --qf '%{VERSION}-%{RELEASE}' policy-settings-common) || exit 0
+last=$(cat "$seen" 2>/dev/null)
+case $release in
+*.jolla)
+	# Never patched here, or told already.
+	[ -n "$last" ] && [ "$last" != "$release" ] || exit 0
+	# At boot the home screen comes up later.
+	gdbus wait --session --timeout 300 org.freedesktop.Notifications || exit 1
+	title="Android calls may have no voice"
+	body="A system update put Jolla's sound policy back ($release). Install Tenrai's patched one again."
+	gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+		--method org.freedesktop.Notifications.Notify Tenrai 0 tenrai "$title" "$body" '[]' \
+		"{'x-nemo-preview-summary': <'$title'>, 'x-nemo-preview-body': <'Tenrai'>}" -- -1 > /dev/null || exit 1 ;;
+esac
+[ "$last" = "$release" ] || { mkdir -p "${seen%/*}" && echo "$release" > "$seen"; }

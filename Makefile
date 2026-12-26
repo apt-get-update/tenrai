@@ -74,6 +74,7 @@ check-baseline:
 test:
 	@rc=0; test/check.sh test || rc=1; sh test/bt-switch.sh || rc=1; \
 	lua test/policy-usb.lua || rc=1; sh test/replug.sh || rc=1; sh test/alarm.sh || rc=1; \
+	test/policy-check.sh || rc=1; \
 	test/phone-sim.sh || rc=1; exit $$rc
 
 sim:

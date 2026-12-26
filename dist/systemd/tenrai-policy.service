@@ -1,0 +1,7 @@
+# Tenrai: a word when a system update undid the patched sound policy (tenrai-policy-check).
+[Unit]
+Description=Check the sound policy (Tenrai)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/tenrai/policy-check

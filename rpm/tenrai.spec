@@ -41,6 +41,7 @@ cp -r $R/dist/pipewire $R/dist/wireplumber %{buildroot}%{_datadir}/
 install -Dm644 -t %{buildroot}%{_userunitdir} $R/dist/systemd/*.service
 install -Dm644 $R/dist/systemd/90-tenrai.conf %{buildroot}%{_datadir}/tenrai/90-tenrai.conf
 install -Dm755 $R/dist/tenrai-switch %{buildroot}%{_bindir}/tenrai-switch
+install -Dm755 $R/dist/tenrai-policy-check %{buildroot}%{_datadir}/tenrai/policy-check
 install -Dm644 $R/dist/settings/tenrai.json %{buildroot}%{_datadir}/jolla-settings/entries/tenrai.json
 install -Dm644 -t %{buildroot}%{_datadir}/jolla-settings/pages/tenrai $R/dist/settings/*.qml
 # The Sounds row's text: catalog "tenrai", loaded by jolla-settings from tenrai.json (as Jolla's own
